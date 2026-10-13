@@ -4,7 +4,9 @@
 #define MS912X_H
 
 #include <linux/bits.h>
+#include <linux/compiler_attributes.h>
 #include <linux/completion.h>
+#include <linux/container_of.h>
 #include <linux/mutex.h>
 #include <linux/scatterlist.h>
 #include <linux/timer_types.h>
@@ -16,11 +18,13 @@
 #include <drm/drm_crtc.h>
 #include <drm/drm_device.h>
 #include <drm/drm_encoder.h>
-#include <drm/drm_framebuffer.h>
-#include <drm/drm_format_helper.h>
-#include <drm/drm_gem.h>
+#include <drm/drm_modes.h>
 #include <drm/drm_plane.h>
 #include <drm/drm_rect.h>
+
+struct drm_format_conv_state;
+struct drm_framebuffer;
+struct iosys_map;
 
 #define DRIVER_NAME "ms912x"
 #define DRIVER_DESC "MacroSilicon USB to VGA/HDMI"

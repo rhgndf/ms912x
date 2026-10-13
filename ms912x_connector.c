@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 #include <linux/array_size.h>
+#include <linux/types.h>
 
 #include <drm/drm_atomic_state_helper.h>
 #include <drm/drm_connector.h>
+#include <drm/drm_crtc.h>
+#include <drm/drm_device.h>
 #include <drm/drm_edid.h>
 #include <drm/drm_encoder.h>
+#include <drm/drm_mode_config.h>
 #include <drm/drm_modes.h>
 #include <drm/drm_modeset_helper_vtables.h>
 #include <drm/drm_probe_helper.h>
@@ -30,12 +34,16 @@ static int ms912x_get_connector_type(struct ms912x_device *ms912x)
 	switch (ms912x->port_type) {
 	case MS912X_VIDEO_PORT_CVBS:
 		return DRM_MODE_CONNECTOR_Composite;
-	case MS912X_VIDEO_PORT_SVIDEO:
-		return DRM_MODE_CONNECTOR_SVIDEO;
 	case MS912X_VIDEO_PORT_VGA:
 		return DRM_MODE_CONNECTOR_VGA;
 	case MS912X_VIDEO_PORT_YPBPR:
 		return DRM_MODE_CONNECTOR_Component;
+	/*
+	 * Combo VGA+HDMI device seems to report this as connector type
+	 * Since there doesn't seem to be any S-Video devices out there,
+	 * set this to HDMI instead.
+	 */
+	case MS912X_VIDEO_PORT_SVIDEO:
 	case MS912X_VIDEO_PORT_HDMI:
 		return DRM_MODE_CONNECTOR_HDMIA;
 	case MS912X_VIDEO_PORT_DIGITAL:
@@ -57,10 +65,11 @@ ms912x_get_encoder_type(enum ms912x_video_port port_type)
 	case MS912X_VIDEO_PORT_VGA:
 		return DRM_MODE_ENCODER_DAC;
 	case MS912X_VIDEO_PORT_CVBS:
-	case MS912X_VIDEO_PORT_SVIDEO:
 	case MS912X_VIDEO_PORT_YPBPR:
 	case MS912X_VIDEO_PORT_CVBS_SVIDEO:
 		return DRM_MODE_ENCODER_TVDAC;
+	/* See above comment */
+	case MS912X_VIDEO_PORT_SVIDEO:
 	case MS912X_VIDEO_PORT_HDMI:
 		return DRM_MODE_ENCODER_TMDS;
 	case MS912X_VIDEO_PORT_DIGITAL:
@@ -177,7 +186,6 @@ static int ms912x_connector_get_modes(struct drm_connector *connector)
 	int ret = ms912x_add_custom_mode(connector);
 
 	if (ms912x->port_type == MS912X_VIDEO_PORT_CVBS ||
-	    ms912x->port_type == MS912X_VIDEO_PORT_SVIDEO ||
 	    ms912x->port_type == MS912X_VIDEO_PORT_CVBS_SVIDEO ||
 	    ms912x->port_type == MS912X_VIDEO_PORT_UNKNOWN)
 		return ret + ms912x_add_cvbs_svideo_modes(connector);

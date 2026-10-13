@@ -5,14 +5,17 @@
 #include <linux/completion.h>
 #include <linux/container_of.h>
 #include <linux/dma-direction.h>
+#include <linux/errno.h>
+#include <linux/gfp.h>
 #include <linux/iosys-map.h>
 #include <linux/jiffies.h>
 #include <linux/math.h>
-#include <linux/minmax.h>
+#include <linux/mm.h>
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/timer.h>
+#include <linux/types.h>
 #include <linux/unaligned.h>
 #include <linux/usb.h>
 #include <linux/vmalloc.h>
@@ -23,6 +26,7 @@
 #include <drm/drm_framebuffer.h>
 #include <drm/drm_gem_framebuffer_helper.h>
 #include <drm/drm_print.h>
+#include <drm/drm_rect.h>
 
 #include "ms912x.h"
 
@@ -205,7 +209,7 @@ static int ms912x_fb_xrgb8888_to_yuv422(void *dst,
 	__le32 *temp_buffer;
 
 	y1 = rect->y1;
-	y2 = min_t(unsigned int, rect->y2, fb->height);
+	y2 = rect->y2;
 	x = rect->x1;
 	width = drm_rect_width(rect);
 
@@ -250,6 +254,7 @@ int ms912x_fb_send_rect(struct drm_framebuffer *fb, const struct iosys_map *map,
 	width = min_t(int, ALIGN(rect->x2, 2), fb->width) - x;
 	rect->x1 = x;
 	rect->x2 = x + width;
+	rect->y2 = min_t(unsigned int, rect->y2, fb->height);
 	current_request = &ms912x->requests[ms912x->current_request];
 
 	if (!drm_dev_enter(drm, &idx))

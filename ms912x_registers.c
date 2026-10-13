@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 #include <asm/byteorder.h>
+#include <linux/errno.h>
+#include <linux/gfp.h>
 #include <linux/hid.h>
+#include <linux/math.h>
+#include <linux/minmax.h>
 #include <linux/mutex.h>
 #include <linux/string.h>
+#include <linux/types.h>
 #include <linux/usb.h>
 
 #include <drm/drm_drv.h>
