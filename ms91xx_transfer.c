@@ -7,6 +7,7 @@
 #include <linux/dma-direction.h>
 #include <linux/errno.h>
 #include <linux/gfp.h>
+#include <linux/highmem.h>
 #include <linux/iosys-map.h>
 #include <linux/jiffies.h>
 #include <linux/math.h>
@@ -273,13 +274,17 @@ int ms91xx_fb_send_rect(struct drm_framebuffer *fb, const struct iosys_map *map,
 
 	ret = ms91xx_fb_xrgb8888_to_yuv422(current_request->transfer_buffer,
 					   map, fb, rect, fmtcnv_state);
+	if (!ret) {
+		current_request->transfer_len =
+			width * 2 * drm_rect_height(rect) + MS91XX_FRAME_OVERHEAD;
+		flush_kernel_vmap_range(current_request->transfer_buffer,
+					current_request->transfer_len);
+	}
 
 	drm_gem_fb_end_cpu_access(fb, DMA_FROM_DEVICE);
 	if (ret < 0)
 		goto request_complete;
 
-	current_request->transfer_len =
-		width * 2 * drm_rect_height(rect) + MS91XX_FRAME_OVERHEAD;
 	queue_work(ms91xx->workqueue, &current_request->work);
 	ms91xx->current_request = 1 - ms91xx->current_request;
 	goto dev_exit;

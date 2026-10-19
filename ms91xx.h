@@ -82,6 +82,7 @@ struct ms91xx_usb_request {
 	void *transfer_buffer;
 	struct ms91xx_device *ms91xx;
 	size_t transfer_len;
+	struct drm_rect transfer_rect;
 	struct sg_table transfer_sgt;
 	struct usb_sg_request sgr;
 	struct work_struct work;

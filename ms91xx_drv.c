@@ -86,14 +86,14 @@ ms91xx_mode_config_helper_funcs = {
 
 static const struct ms91xx_mode ms91xx_mode_list[] = {
 	/* Found in captures of the Windows driver and dumped from device */
-	MS91XX_MODE( 720,  480, 60, 0x02), /* 60.00 Hz */
-	MS91XX_MODE( 720,  576, 50, 0x11), /* 50.00 Hz */
+	MS91XX_MODE(720,   480, 60, 0x02), /* 60.00 Hz */
+	MS91XX_MODE(720,   576, 50, 0x11), /* 50.00 Hz */
 	MS91XX_MODE(1280,  720, 50, 0x13), /* 50.00 Hz */
 	MS91XX_MODE(1920, 1080, 50, 0x1f), /* 50.00 Hz */
 	MS91XX_MODE(1920, 1080, 30, 0x22), /* 30.00 Hz */
-	MS91XX_MODE( 640,  480, 60, 0x40), /* 59.94 Hz */
-	MS91XX_MODE( 800,  600, 60, 0x42), /* 60.32 Hz */
-	MS91XX_MODE( 800,  600, 75, 0x44), /* 75.00 Hz */
+	MS91XX_MODE(640,   480, 60, 0x40), /* 59.94 Hz */
+	MS91XX_MODE(800,   600, 60, 0x42), /* 60.32 Hz */
+	MS91XX_MODE(800,   600, 75, 0x44), /* 75.00 Hz */
 	MS91XX_MODE(1024,  768, 60, 0x47), /* 60.00 Hz */
 	MS91XX_MODE(1024,  768, 75, 0x49), /* 75.03 Hz */
 	MS91XX_MODE(1152,  864, 60, 0x4c), /* 60.00 Hz */
@@ -260,6 +260,7 @@ static void ms91xx_plane_atomic_update(struct drm_plane *plane,
 	struct drm_crtc_state *new_crtc_state;
 	struct drm_shadow_plane_state *shadow_plane_state;
 	struct ms91xx_device *ms91xx = to_ms91xx(plane->dev);
+	struct ms91xx_usb_request *current_request, *previous_request;
 	struct drm_rect current_rect, rect;
 
 	old_plane_state = drm_atomic_get_old_plane_state(state, plane);
@@ -277,6 +278,20 @@ static void ms91xx_plane_atomic_update(struct drm_plane *plane,
 
 	if (drm_atomic_helper_damage_merged(old_plane_state, new_plane_state,
 					    &current_rect)) {
+		current_request = &ms91xx->requests[ms91xx->current_request];
+		previous_request = &ms91xx->requests[!ms91xx->current_request];
+
+		/* Latency reduction: requeue with the latest frame data. */
+		if (cancel_work(&previous_request->work)) {
+			complete(&previous_request->done);
+			ms91xx_merge_rects(&current_rect, &current_rect,
+					   &previous_request->transfer_rect);
+			current_request = previous_request;
+			ms91xx->current_request = !ms91xx->current_request;
+		}
+
+		current_request->transfer_rect = current_rect;
+
 		/*
 		 * The device double buffers, so we need to send the update
 		 * rects of the last two frames.
