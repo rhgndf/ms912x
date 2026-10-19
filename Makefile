@@ -1,10 +1,10 @@
-ms912x-y := \
-	ms912x_registers.o \
-	ms912x_connector.o \
-	ms912x_transfer.o \
-	ms912x_drv.o
+ms91xx-y := \
+	ms91xx_registers.o \
+	ms91xx_connector.o \
+	ms91xx_transfer.o \
+	ms91xx_drv.o
 
-obj-m := ms912x.o
+obj-m := ms91xx.o
 
 KVER ?= $(shell uname -r)
 KSRC ?= /lib/modules/$(KVER)/build

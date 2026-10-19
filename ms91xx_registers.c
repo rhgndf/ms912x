@@ -14,22 +14,22 @@
 #include <drm/drm_drv.h>
 #include <drm/drm_modes.h>
 
-#include "ms912x.h"
+#include "ms91xx.h"
 
-int ms912x_read_byte(struct ms912x_device *ms912x, u16 address)
+int ms91xx_read_byte(struct ms91xx_device *ms91xx, u16 address)
 {
-	struct ms912x_request request;
+	struct ms91xx_request request;
 	struct usb_device *usb_dev;
 	int idx, ret;
 
-	if (!drm_dev_enter(&ms912x->drm, &idx))
+	if (!drm_dev_enter(&ms91xx->drm, &idx))
 		return -ENODEV;
 
-	mutex_lock(&ms912x->ctrl_lock);
+	mutex_lock(&ms91xx->ctrl_lock);
 
-	usb_dev = interface_to_usbdev(ms912x->intf);
+	usb_dev = interface_to_usbdev(ms91xx->intf);
 	memset(&request, 0, sizeof(request));
-	request.type = MS912X_REQ_TYPE_READ_BYTE;
+	request.type = MS91XX_REQ_TYPE_READ_BYTE;
 	request.addr = cpu_to_be16(address);
 
 	ret = usb_control_msg_send(usb_dev, 0, HID_REQ_SET_REPORT,
@@ -49,15 +49,15 @@ int ms912x_read_byte(struct ms912x_device *ms912x, u16 address)
 		ret = request.data[0];
 
 ctrl_unlock:
-	mutex_unlock(&ms912x->ctrl_lock);
+	mutex_unlock(&ms91xx->ctrl_lock);
 	drm_dev_exit(idx);
 	return ret;
 }
 
-static int ms912x_read_flash(struct ms912x_device *ms912x, u32 address,
+static int ms91xx_read_flash(struct ms91xx_device *ms91xx, u32 address,
 			     void *data, size_t len)
 {
-	struct ms912x_flash_read_request request;
+	struct ms91xx_flash_read_request request;
 	struct usb_device *usb_dev;
 	size_t offset = 0;
 	u8 *dst = data;
@@ -66,18 +66,18 @@ static int ms912x_read_flash(struct ms912x_device *ms912x, u32 address,
 	if (address > 0xffffff || len > 0x1000000 - address)
 		return -ERANGE;
 
-	if (!drm_dev_enter(&ms912x->drm, &idx))
+	if (!drm_dev_enter(&ms91xx->drm, &idx))
 		return -ENODEV;
 
-	mutex_lock(&ms912x->ctrl_lock);
-	usb_dev = interface_to_usbdev(ms912x->intf);
+	mutex_lock(&ms91xx->ctrl_lock);
+	usb_dev = interface_to_usbdev(ms91xx->intf);
 
 	while (offset < len) {
 		size_t chunk = min_t(size_t, len - offset, sizeof(request));
 		u32 current_address = address + offset;
 
 		memset(&request, 0, sizeof(request));
-		request.type = MS912X_REQ_TYPE_READ_FLASH;
+		request.type = MS91XX_REQ_TYPE_READ_FLASH;
 		request.addr[0] = current_address >> 16;
 		request.addr[1] = current_address >> 8;
 		request.addr[2] = current_address;
@@ -105,28 +105,28 @@ static int ms912x_read_flash(struct ms912x_device *ms912x, u32 address,
 	}
 
 ctrl_unlock:
-	mutex_unlock(&ms912x->ctrl_lock);
+	mutex_unlock(&ms91xx->ctrl_lock);
 	drm_dev_exit(idx);
 	return ret;
 }
 
-static int ms912x_custom_timing_base(struct ms912x_device *ms912x)
+static int ms91xx_custom_timing_base(struct ms91xx_device *ms91xx)
 {
 	u8 signature[3];
 	int ret;
 
 	/* Read chip signature */
-	ret = ms912x_read_byte(ms912x, MS913X_REG_CHIP_ID);
+	ret = ms91xx_read_byte(ms91xx, MS913X_REG_CHIP_ID);
 	if (ret < 0)
 		return ret;
 	signature[0] = ret;
 
-	ret = ms912x_read_byte(ms912x, MS913X_REG_CHIP_ID + 1);
+	ret = ms91xx_read_byte(ms91xx, MS913X_REG_CHIP_ID + 1);
 	if (ret < 0)
 		return ret;
 	signature[1] = ret;
 
-	ret = ms912x_read_byte(ms912x, MS913X_REG_CHIP_ID + 2);
+	ret = ms91xx_read_byte(ms91xx, MS913X_REG_CHIP_ID + 2);
 	if (ret < 0)
 		return ret;
 	signature[2] = ret;
@@ -135,17 +135,17 @@ static int ms912x_custom_timing_base(struct ms912x_device *ms912x)
 	    signature[2] == MS91XX_CHIP_ID_SIGNATURE_LSB)
 		return MS913X_CUSTOM_TIMING_BASE;
 
-	ret = ms912x_read_byte(ms912x, MS912X_REG_CHIP_ID);
+	ret = ms91xx_read_byte(ms91xx, MS912X_REG_CHIP_ID);
 	if (ret < 0)
 		return ret;
 	signature[0] = ret;
 
-	ret = ms912x_read_byte(ms912x, MS912X_REG_CHIP_ID + 1);
+	ret = ms91xx_read_byte(ms91xx, MS912X_REG_CHIP_ID + 1);
 	if (ret < 0)
 		return ret;
 	signature[1] = ret;
 
-	ret = ms912x_read_byte(ms912x, MS912X_REG_CHIP_ID + 2);
+	ret = ms91xx_read_byte(ms91xx, MS912X_REG_CHIP_ID + 2);
 	if (ret < 0)
 		return ret;
 	signature[2] = ret;
@@ -158,8 +158,8 @@ static int ms912x_custom_timing_base(struct ms912x_device *ms912x)
 }
 
 static int
-ms912x_decode_custom_timing(struct ms912x_custom_mode *custom_mode,
-			    const struct ms912x_custom_timing_record *record)
+ms91xx_decode_custom_timing(struct ms91xx_custom_mode *custom_mode,
+			    const struct ms91xx_custom_timing_record *record)
 {
 	struct drm_display_mode *display_mode = &custom_mode->display_mode;
 	u16 hsyncwidth = le16_to_cpu(record->hsyncwidth);
@@ -175,8 +175,8 @@ ms912x_decode_custom_timing(struct ms912x_custom_mode *custom_mode,
 	unsigned int hblank, vblank;
 	int refresh;
 
-	if (!hactive || hactive > MS912X_MAX_WIDTH ||
-	    !vactive || vactive > MS912X_MAX_HEIGHT ||
+	if (!hactive || hactive > MS91XX_MAX_WIDTH ||
+	    !vactive || vactive > MS91XX_MAX_HEIGHT ||
 	    htotal <= hactive || vtotal <= vactive || !pixclk || !vfreq)
 		return -EINVAL;
 
@@ -198,12 +198,12 @@ ms912x_decode_custom_timing(struct ms912x_custom_mode *custom_mode,
 	display_mode->vtotal = vtotal;
 	display_mode->type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED;
 	display_mode->flags =
-		record->polarity & MS912X_TIMING_POSITIVE_HSYNC ?
+		record->polarity & MS91XX_TIMING_POSITIVE_HSYNC ?
 			DRM_MODE_FLAG_PHSYNC : DRM_MODE_FLAG_NHSYNC;
 	display_mode->flags |=
-		record->polarity & MS912X_TIMING_POSITIVE_VSYNC ?
+		record->polarity & MS91XX_TIMING_POSITIVE_VSYNC ?
 			DRM_MODE_FLAG_PVSYNC : DRM_MODE_FLAG_NVSYNC;
-	if (!(record->polarity & MS912X_TIMING_PROGRESSIVE))
+	if (!(record->polarity & MS91XX_TIMING_PROGRESSIVE))
 		display_mode->flags |= DRM_MODE_FLAG_INTERLACE;
 
 	refresh = DIV_ROUND_CLOSEST(vfreq, 100);
@@ -219,21 +219,21 @@ ms912x_decode_custom_timing(struct ms912x_custom_mode *custom_mode,
 	return 0;
 }
 
-int ms912x_read_custom_timing(struct ms912x_device *ms912x)
+int ms91xx_read_custom_timing(struct ms91xx_device *ms91xx)
 {
-	struct ms912x_custom_timing_record record;
+	struct ms91xx_custom_timing_record record;
 	unsigned int num_records, i;
 	int error = 0;
 	u8 marker[7];
 	int base, ret;
 
-	ms912x->num_custom_modes = 0;
+	ms91xx->num_custom_modes = 0;
 
-	base = ms912x_custom_timing_base(ms912x);
+	base = ms91xx_custom_timing_base(ms91xx);
 	if (base < 0)
 		return base;
 
-	ret = ms912x_read_flash(ms912x, base, marker, sizeof(marker));
+	ret = ms91xx_read_flash(ms91xx, base, marker, sizeof(marker));
 	if (ret)
 		return ret;
 
@@ -245,43 +245,43 @@ int ms912x_read_custom_timing(struct ms912x_device *ms912x)
 		return 0;
 
 	for (i = 0; i < num_records; i++) {
-		ret = ms912x_read_flash(ms912x,
-					base + MS912X_CUSTOM_TIMING_OFFSET +
-						i * MS912X_CUSTOM_TIMING_STRIDE,
+		ret = ms91xx_read_flash(ms91xx,
+					base + MS91XX_CUSTOM_TIMING_OFFSET +
+						i * MS91XX_CUSTOM_TIMING_STRIDE,
 					&record, sizeof(record));
 		if (ret) {
 			error = ret;
 			continue;
 		}
 
-		ret = ms912x_decode_custom_timing(
-			&ms912x->custom_modes[ms912x->num_custom_modes],
+		ret = ms91xx_decode_custom_timing(
+			&ms91xx->custom_modes[ms91xx->num_custom_modes],
 			&record);
 		if (ret) {
 			error = ret;
 			continue;
 		}
 
-		ms912x->num_custom_modes++;
+		ms91xx->num_custom_modes++;
 	}
 
-	return ms912x->num_custom_modes ? ms912x->num_custom_modes : error;
+	return ms91xx->num_custom_modes ? ms91xx->num_custom_modes : error;
 }
 
-static int ms912x_write_6_bytes(struct ms912x_device *ms912x,
+static int ms91xx_write_6_bytes(struct ms91xx_device *ms91xx,
 				u8 address, const void *data)
 {
-	struct ms912x_write_request request;
+	struct ms91xx_write_request request;
 	struct usb_device *usb_dev;
 	int idx, ret;
 
-	if (!drm_dev_enter(&ms912x->drm, &idx))
+	if (!drm_dev_enter(&ms91xx->drm, &idx))
 		return -ENODEV;
 
-	mutex_lock(&ms912x->ctrl_lock);
+	mutex_lock(&ms91xx->ctrl_lock);
 
-	usb_dev = interface_to_usbdev(ms912x->intf);
-	request.type = MS912X_REQ_TYPE_WRITE_6_BYTES;
+	usb_dev = interface_to_usbdev(ms91xx->intf);
+	request.type = MS91XX_REQ_TYPE_WRITE_6_BYTES;
 	request.addr = address;
 	memcpy(request.data, data, sizeof(request.data));
 
@@ -290,13 +290,13 @@ static int ms912x_write_6_bytes(struct ms912x_device *ms912x,
 					   USB_RECIP_INTERFACE,
 				   0x0300, 0, &request, sizeof(request),
 				   USB_CTRL_SET_TIMEOUT, GFP_KERNEL);
-	mutex_unlock(&ms912x->ctrl_lock);
+	mutex_unlock(&ms91xx->ctrl_lock);
 	drm_dev_exit(idx);
 
 	return ret;
 }
 
-int ms912x_power_on(struct ms912x_device *ms912x)
+int ms91xx_power_on(struct ms91xx_device *ms91xx)
 {
 	u8 data[6];
 
@@ -304,25 +304,25 @@ int ms912x_power_on(struct ms912x_device *ms912x)
 	data[0] = 0x01;
 	data[1] = 0x02;
 
-	return ms912x_write_6_bytes(ms912x, MS912X_CMD_POWER, data);
+	return ms91xx_write_6_bytes(ms91xx, MS91XX_CMD_POWER, data);
 }
 
-int ms912x_power_off(struct ms912x_device *ms912x)
+int ms91xx_power_off(struct ms91xx_device *ms91xx)
 {
 	u8 data[6];
 
 	memset(data, 0, sizeof(data));
 
-	return ms912x_write_6_bytes(ms912x, MS912X_CMD_POWER, data);
+	return ms91xx_write_6_bytes(ms91xx, MS91XX_CMD_POWER, data);
 }
 
-int ms912x_set_resolution(struct ms912x_device *ms912x,
-			  const struct ms912x_mode *mode)
+int ms91xx_set_resolution(struct ms91xx_device *ms91xx,
+			  const struct ms91xx_mode *mode)
 {
 	int ret;
 	u8 data[6];
-	struct ms912x_resolution_request resolution_request;
-	struct ms912x_mode_request mode_request;
+	struct ms91xx_resolution_request resolution_request;
+	struct ms91xx_mode_request mode_request;
 
 	int width = mode->width;
 	int height = mode->height;
@@ -331,32 +331,32 @@ int ms912x_set_resolution(struct ms912x_device *ms912x,
 	/* Sequence obtained from Windows USB captures */
 	memset(data, 0, sizeof(data));
 	data[0] = 0;
-	ret = ms912x_write_6_bytes(ms912x, MS912X_CMD_UNKNOWN2, data);
+	ret = ms91xx_write_6_bytes(ms91xx, MS91XX_CMD_UNKNOWN2, data);
 	if (ret < 0)
 		return ret;
 
-	ret = ms912x_read_byte(ms912x, MS912X_REG_MODE_SEQUENCE_0);
+	ret = ms91xx_read_byte(ms91xx, MS91XX_REG_MODE_SEQUENCE_0);
 	if (ret < 0)
 		return ret;
-	ret = ms912x_read_byte(ms912x, MS912X_REG_MODE_SEQUENCE_1);
+	ret = ms91xx_read_byte(ms91xx, MS91XX_REG_MODE_SEQUENCE_1);
 	if (ret < 0)
 		return ret;
-	ret = ms912x_read_byte(ms912x, MS912X_REG_MODE_SEQUENCE_2);
+	ret = ms91xx_read_byte(ms91xx, MS91XX_REG_MODE_SEQUENCE_2);
 	if (ret < 0)
 		return ret;
 
 	memset(data, 0, sizeof(data));
 	data[0] = 0x03;
-	ret = ms912x_write_6_bytes(ms912x, MS912X_CMD_UNKNOWN1, data);
+	ret = ms91xx_write_6_bytes(ms91xx, MS91XX_CMD_UNKNOWN1, data);
 	if (ret < 0)
 		return ret;
 
 	/* Write resolution */
 	resolution_request.width = cpu_to_be16(width);
 	resolution_request.height = cpu_to_be16(height);
-	resolution_request.pixel_format = MS912X_PIXFMT_UYVY;
-	resolution_request.byte_select = MS912X_BYTE_SELECT_UYVY;
-	ret = ms912x_write_6_bytes(ms912x, MS912X_CMD_RESOLUTION,
+	resolution_request.pixel_format = MS91XX_PIXFMT_UYVY;
+	resolution_request.byte_select = MS91XX_BYTE_SELECT_UYVY;
+	ret = ms91xx_write_6_bytes(ms91xx, MS91XX_CMD_RESOLUTION,
 				   &resolution_request);
 	if (ret < 0)
 		return ret;
@@ -366,19 +366,19 @@ int ms912x_set_resolution(struct ms912x_device *ms912x,
 	mode_request.pixel_format = 0x01;
 	mode_request.width = cpu_to_be16(width);
 	mode_request.height = cpu_to_be16(height);
-	ret = ms912x_write_6_bytes(ms912x, MS912X_CMD_MODE, &mode_request);
+	ret = ms91xx_write_6_bytes(ms91xx, MS91XX_CMD_MODE, &mode_request);
 	if (ret < 0)
 		return ret;
 
 	memset(data, 0, sizeof(data));
 	data[0] = 1;
-	ret = ms912x_write_6_bytes(ms912x, MS912X_CMD_UNKNOWN2, data);
+	ret = ms91xx_write_6_bytes(ms91xx, MS91XX_CMD_UNKNOWN2, data);
 	if (ret < 0)
 		return ret;
 
 	memset(data, 0, sizeof(data));
 	data[0] = 1;
-	ret = ms912x_write_6_bytes(ms912x, MS912X_CMD_OUTPUT_ENABLE, data);
+	ret = ms91xx_write_6_bytes(ms91xx, MS91XX_CMD_OUTPUT_ENABLE, data);
 	if (ret < 0)
 		return ret;
 

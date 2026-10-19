@@ -1,4 +1,4 @@
-# ms912x driver for Linux
+# ms91xx driver for Linux
 
 Linux kernel driver for MacroSilicon USB to VGA/HDMI adapter.
 

@@ -171,7 +171,7 @@ for i in range(len(resolutions)):
         centihz = resolutions[i][2]
         rounded_hz = (centihz + 50) // 100
         print(
-            f"MS912X_MODE({resolutions[i][0]:4}, {resolutions[i][1]:4}, "
-            f"{rounded_hz:2}, 0x{(i<<8):04x}, MS912X_PIXFMT_UYVY), "
+            f"MS91XX_MODE({resolutions[i][0]:4}, {resolutions[i][1]:4}, "
+            f"{rounded_hz:2}, 0x{(i<<8):04x}, MS91XX_PIXFMT_UYVY), "
             f"/* {centihz / 100:.2f} Hz */"
         )

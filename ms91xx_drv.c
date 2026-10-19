@@ -40,30 +40,30 @@
 #include <drm/drm_print.h>
 #include <drm/drm_rect.h>
 
-#include "ms912x.h"
+#include "ms91xx.h"
 
-static int ms912x_usb_suspend(struct usb_interface *interface,
+static int ms91xx_usb_suspend(struct usb_interface *interface,
 			      pm_message_t message)
 {
-	struct ms912x_device *ms912x = usb_get_intfdata(interface);
+	struct ms91xx_device *ms91xx = usb_get_intfdata(interface);
 
-	return drm_mode_config_helper_suspend(&ms912x->drm);
+	return drm_mode_config_helper_suspend(&ms91xx->drm);
 }
 
-static int ms912x_usb_resume(struct usb_interface *interface)
+static int ms91xx_usb_resume(struct usb_interface *interface)
 {
-	struct ms912x_device *ms912x = usb_get_intfdata(interface);
+	struct ms91xx_device *ms91xx = usb_get_intfdata(interface);
 
-	return drm_mode_config_helper_resume(&ms912x->drm);
+	return drm_mode_config_helper_resume(&ms91xx->drm);
 }
 
-DEFINE_DRM_GEM_FOPS(ms912x_driver_fops);
+DEFINE_DRM_GEM_FOPS(ms91xx_driver_fops);
 
-static const struct drm_driver ms912x_drm_driver = {
+static const struct drm_driver ms91xx_drm_driver = {
 	.driver_features = DRIVER_ATOMIC | DRIVER_GEM | DRIVER_MODESET,
 
 	/* GEM hooks */
-	.fops = &ms912x_driver_fops,
+	.fops = &ms91xx_driver_fops,
 	DRM_GEM_SHMEM_DRIVER_OPS,
 	DRM_FBDEV_SHMEM_DRIVER_OPS,
 
@@ -73,49 +73,49 @@ static const struct drm_driver ms912x_drm_driver = {
 	.minor = DRIVER_MINOR,
 };
 
-static const struct drm_mode_config_funcs ms912x_mode_config_funcs = {
+static const struct drm_mode_config_funcs ms91xx_mode_config_funcs = {
 	.fb_create = drm_gem_fb_create_with_dirty,
 	.atomic_check = drm_atomic_helper_check,
 	.atomic_commit = drm_atomic_helper_commit,
 };
 
 static const struct drm_mode_config_helper_funcs
-ms912x_mode_config_helper_funcs = {
+ms91xx_mode_config_helper_funcs = {
 	.atomic_commit_tail = drm_atomic_helper_commit_tail_rpm,
 };
 
-static const struct ms912x_mode ms912x_mode_list[] = {
+static const struct ms91xx_mode ms91xx_mode_list[] = {
 	/* Found in captures of the Windows driver and dumped from device */
-	MS912X_MODE(720, 480, 60, 0x02), /* 60.00 Hz */
-	MS912X_MODE(720, 576, 50, 0x11), /* 50.00 Hz */
-	MS912X_MODE(1280,  720, 50, 0x13), /* 50.00 Hz */
-	MS912X_MODE(1920, 1080, 50, 0x1f), /* 50.00 Hz */
-	MS912X_MODE(1920, 1080, 30, 0x22), /* 30.00 Hz */
-	MS912X_MODE(640, 480, 60, 0x40), /* 59.94 Hz */
-	MS912X_MODE(800, 600, 60, 0x42), /* 60.32 Hz */
-	MS912X_MODE(800, 600, 75, 0x44), /* 75.00 Hz */
-	MS912X_MODE(1024,  768, 60, 0x47), /* 60.00 Hz */
-	MS912X_MODE(1024,  768, 75, 0x49), /* 75.03 Hz */
-	MS912X_MODE(1152,  864, 60, 0x4c), /* 60.00 Hz */
-	MS912X_MODE(1280,  600, 60, 0x4e), /* 60.00 Hz */
-	MS912X_MODE(1280,  720, 60, 0x4f), /* 60.00 Hz */
-	MS912X_MODE(1280,  768, 60, 0x54), /* 59.87 Hz */
-	MS912X_MODE(1280,  768, 75, 0x56), /* 74.89 Hz */
-	MS912X_MODE(1280,  800, 60, 0x57), /* 59.81 Hz */
-	MS912X_MODE(1280,  960, 60, 0x5b), /* 60.00 Hz */
-	MS912X_MODE(1280, 1024, 60, 0x60), /* 60.02 Hz */
-	MS912X_MODE(1280, 1024, 75, 0x61), /* 75.02 Hz */
-	MS912X_MODE(1360,  768, 60, 0x64), /* 60.02 Hz */
-	MS912X_MODE(1366,  768, 60, 0x66), /* 59.79 Hz */
-	MS912X_MODE(1400, 1050, 60, 0x67), /* 59.98 Hz */
-	MS912X_MODE(1440,  900, 60, 0x6b), /* 59.89 Hz */
-	MS912X_MODE(1600, 1200, 60, 0x73), /* 60.00 Hz */
-	MS912X_MODE(1680, 1050, 60, 0x78), /* 59.95 Hz */
-	MS912X_MODE(1920, 1080, 60, 0x81), /* 60.00 Hz */
+	MS91XX_MODE( 720,  480, 60, 0x02), /* 60.00 Hz */
+	MS91XX_MODE( 720,  576, 50, 0x11), /* 50.00 Hz */
+	MS91XX_MODE(1280,  720, 50, 0x13), /* 50.00 Hz */
+	MS91XX_MODE(1920, 1080, 50, 0x1f), /* 50.00 Hz */
+	MS91XX_MODE(1920, 1080, 30, 0x22), /* 30.00 Hz */
+	MS91XX_MODE( 640,  480, 60, 0x40), /* 59.94 Hz */
+	MS91XX_MODE( 800,  600, 60, 0x42), /* 60.32 Hz */
+	MS91XX_MODE( 800,  600, 75, 0x44), /* 75.00 Hz */
+	MS91XX_MODE(1024,  768, 60, 0x47), /* 60.00 Hz */
+	MS91XX_MODE(1024,  768, 75, 0x49), /* 75.03 Hz */
+	MS91XX_MODE(1152,  864, 60, 0x4c), /* 60.00 Hz */
+	MS91XX_MODE(1280,  600, 60, 0x4e), /* 60.00 Hz */
+	MS91XX_MODE(1280,  720, 60, 0x4f), /* 60.00 Hz */
+	MS91XX_MODE(1280,  768, 60, 0x54), /* 59.87 Hz */
+	MS91XX_MODE(1280,  768, 75, 0x56), /* 74.89 Hz */
+	MS91XX_MODE(1280,  800, 60, 0x57), /* 59.81 Hz */
+	MS91XX_MODE(1280,  960, 60, 0x5b), /* 60.00 Hz */
+	MS91XX_MODE(1280, 1024, 60, 0x60), /* 60.02 Hz */
+	MS91XX_MODE(1280, 1024, 75, 0x61), /* 75.02 Hz */
+	MS91XX_MODE(1360,  768, 60, 0x64), /* 60.02 Hz */
+	MS91XX_MODE(1366,  768, 60, 0x66), /* 59.79 Hz */
+	MS91XX_MODE(1400, 1050, 60, 0x67), /* 59.98 Hz */
+	MS91XX_MODE(1440,  900, 60, 0x6b), /* 59.89 Hz */
+	MS91XX_MODE(1600, 1200, 60, 0x73), /* 60.00 Hz */
+	MS91XX_MODE(1680, 1050, 60, 0x78), /* 59.95 Hz */
+	MS91XX_MODE(1920, 1080, 60, 0x81), /* 60.00 Hz */
 };
 
-static const struct ms912x_mode *
-ms912x_get_mode(struct ms912x_device *ms912x,
+static const struct ms91xx_mode *
+ms91xx_get_mode(struct ms91xx_device *ms91xx,
 		const struct drm_display_mode *mode)
 {
 	unsigned int i;
@@ -123,9 +123,9 @@ ms912x_get_mode(struct ms912x_device *ms912x,
 	int height = mode->vdisplay;
 	int hz = drm_mode_vrefresh(mode);
 
-	for (i = 0; i < ms912x->num_custom_modes; i++) {
-		const struct ms912x_mode *custom_mode =
-			&ms912x->custom_modes[i].mode;
+	for (i = 0; i < ms91xx->num_custom_modes; i++) {
+		const struct ms91xx_mode *custom_mode =
+			&ms91xx->custom_modes[i].mode;
 
 		if (custom_mode->width == width &&
 		    custom_mode->height == height &&
@@ -133,74 +133,74 @@ ms912x_get_mode(struct ms912x_device *ms912x,
 			return custom_mode;
 	}
 
-	for (i = 0; i < ARRAY_SIZE(ms912x_mode_list); i++) {
-		if (ms912x_mode_list[i].width == width &&
-		    ms912x_mode_list[i].height == height &&
-		    ms912x_mode_list[i].hz == hz) {
-			return &ms912x_mode_list[i];
+	for (i = 0; i < ARRAY_SIZE(ms91xx_mode_list); i++) {
+		if (ms91xx_mode_list[i].width == width &&
+		    ms91xx_mode_list[i].height == height &&
+		    ms91xx_mode_list[i].hz == hz) {
+			return &ms91xx_mode_list[i];
 		}
 	}
 	return NULL;
 }
 
-static void ms912x_crtc_atomic_enable(struct drm_crtc *crtc,
+static void ms91xx_crtc_atomic_enable(struct drm_crtc *crtc,
 				      struct drm_atomic_commit *state)
 {
 	struct drm_crtc_state *crtc_state =
 		drm_atomic_get_new_crtc_state(state, crtc);
 	struct drm_device *dev = crtc->dev;
-	struct ms912x_device *ms912x = to_ms912x(dev);
-	const struct ms912x_mode *ms_mode;
+	struct ms91xx_device *ms91xx = to_ms91xx(dev);
+	const struct ms91xx_mode *ms_mode;
 	int ret;
 
-	ret = ms912x_power_on(ms912x);
+	ret = ms91xx_power_on(ms91xx);
 	if (ret) {
 		drm_err(dev, "failed to power on display: %d\n", ret);
 		return;
 	}
 
-	ms_mode = ms912x_get_mode(ms912x, &crtc_state->mode);
+	ms_mode = ms91xx_get_mode(ms91xx, &crtc_state->mode);
 	if (!ms_mode) {
 		drm_err(dev, "unsupported mode passed to CRTC enable\n");
 		return;
 	}
 
-	ret = ms912x_set_resolution(ms912x, ms_mode);
+	ret = ms91xx_set_resolution(ms91xx, ms_mode);
 	if (ret)
 		drm_err(dev, "failed to set display mode: %d\n", ret);
 }
 
-static void ms912x_cancel_transfer_work(struct ms912x_device *ms912x)
+static void ms91xx_cancel_transfer_work(struct ms91xx_device *ms91xx)
 {
 	unsigned int i;
 
-	for (i = 0; i < ARRAY_SIZE(ms912x->requests); i++) {
-		struct ms912x_usb_request *request = &ms912x->requests[i];
+	for (i = 0; i < ARRAY_SIZE(ms91xx->requests); i++) {
+		struct ms91xx_usb_request *request = &ms91xx->requests[i];
 
 		if (cancel_work_sync(&request->work))
 			complete(&request->done);
 	}
 }
 
-static void ms912x_crtc_atomic_disable(struct drm_crtc *crtc,
+static void ms91xx_crtc_atomic_disable(struct drm_crtc *crtc,
 				       struct drm_atomic_commit *state)
 {
 	struct drm_device *dev = crtc->dev;
-	struct ms912x_device *ms912x = to_ms912x(dev);
+	struct ms91xx_device *ms91xx = to_ms91xx(dev);
 	int ret;
 
-	ms912x_cancel_transfer_work(ms912x);
-	ret = ms912x_power_off(ms912x);
+	ms91xx_cancel_transfer_work(ms91xx);
+	ret = ms91xx_power_off(ms91xx);
 	if (ret && ret != -ENODEV)
 		drm_err(dev, "failed to power off display: %d\n", ret);
 }
 
 static enum drm_mode_status
-ms912x_crtc_mode_valid(struct drm_crtc *crtc,
+ms91xx_crtc_mode_valid(struct drm_crtc *crtc,
 		       const struct drm_display_mode *mode)
 {
-	struct ms912x_device *ms912x = to_ms912x(crtc->dev);
-	const struct ms912x_mode *ms_mode = ms912x_get_mode(ms912x, mode);
+	struct ms91xx_device *ms91xx = to_ms91xx(crtc->dev);
+	const struct ms91xx_mode *ms_mode = ms91xx_get_mode(ms91xx, mode);
 
 	if (!ms_mode)
 		return MODE_BAD;
@@ -208,7 +208,7 @@ ms912x_crtc_mode_valid(struct drm_crtc *crtc,
 	return MODE_OK;
 }
 
-static int ms912x_plane_atomic_check(struct drm_plane *plane,
+static int ms91xx_plane_atomic_check(struct drm_plane *plane,
 				     struct drm_atomic_commit *state)
 {
 	struct drm_plane_state *old_plane_state;
@@ -235,7 +235,7 @@ static int ms912x_plane_atomic_check(struct drm_plane *plane,
 						   false, false);
 }
 
-static void ms912x_clear_rect(struct drm_rect *rect)
+static void ms91xx_clear_rect(struct drm_rect *rect)
 {
 	rect->x1 = INT_MAX;
 	rect->y1 = INT_MAX;
@@ -243,7 +243,7 @@ static void ms912x_clear_rect(struct drm_rect *rect)
 	rect->y2 = 0;
 }
 
-static void ms912x_merge_rects(struct drm_rect *dest, struct drm_rect *r1,
+static void ms91xx_merge_rects(struct drm_rect *dest, struct drm_rect *r1,
 			       struct drm_rect *r2)
 {
 	dest->x1 = min(r1->x1, r2->x1);
@@ -252,14 +252,14 @@ static void ms912x_merge_rects(struct drm_rect *dest, struct drm_rect *r1,
 	dest->y2 = max(r1->y2, r2->y2);
 }
 
-static void ms912x_plane_atomic_update(struct drm_plane *plane,
+static void ms91xx_plane_atomic_update(struct drm_plane *plane,
 				       struct drm_atomic_commit *state)
 {
 	struct drm_plane_state *old_plane_state;
 	struct drm_plane_state *new_plane_state;
 	struct drm_crtc_state *new_crtc_state;
 	struct drm_shadow_plane_state *shadow_plane_state;
-	struct ms912x_device *ms912x = to_ms912x(plane->dev);
+	struct ms91xx_device *ms91xx = to_ms91xx(plane->dev);
 	struct drm_rect current_rect, rect;
 
 	old_plane_state = drm_atomic_get_old_plane_state(state, plane);
@@ -273,7 +273,7 @@ static void ms912x_plane_atomic_update(struct drm_plane *plane,
 
 	/* Damage from the previous mode may not fit the new framebuffer. */
 	if (drm_atomic_crtc_needs_modeset(new_crtc_state))
-		ms912x_clear_rect(&ms912x->update_rect);
+		ms91xx_clear_rect(&ms91xx->update_rect);
 
 	if (drm_atomic_helper_damage_merged(old_plane_state, new_plane_state,
 					    &current_rect)) {
@@ -281,28 +281,28 @@ static void ms912x_plane_atomic_update(struct drm_plane *plane,
 		 * The device double buffers, so we need to send the update
 		 * rects of the last two frames.
 		 */
-		ms912x_merge_rects(&rect, &current_rect, &ms912x->update_rect);
-		if (ms912x_fb_send_rect(new_plane_state->fb,
+		ms91xx_merge_rects(&rect, &current_rect, &ms91xx->update_rect);
+		if (ms91xx_fb_send_rect(new_plane_state->fb,
 					&shadow_plane_state->data[0],
 					&shadow_plane_state->fmtcnv_state,
 					&rect)) {
 			/* In case of error, merge the rects to update later */
-			ms912x_merge_rects(&ms912x->update_rect,
-					   &ms912x->update_rect, &rect);
+			ms91xx_merge_rects(&ms91xx->update_rect,
+					   &ms91xx->update_rect, &rect);
 		} else {
-			ms912x->update_rect = current_rect;
+			ms91xx->update_rect = current_rect;
 		}
 	}
 }
 
-static const struct drm_crtc_helper_funcs ms912x_crtc_helper_funcs = {
-	.mode_valid = ms912x_crtc_mode_valid,
+static const struct drm_crtc_helper_funcs ms91xx_crtc_helper_funcs = {
+	.mode_valid = ms91xx_crtc_mode_valid,
 	.atomic_check = drm_crtc_helper_atomic_check,
-	.atomic_enable = ms912x_crtc_atomic_enable,
-	.atomic_disable = ms912x_crtc_atomic_disable,
+	.atomic_enable = ms91xx_crtc_atomic_enable,
+	.atomic_disable = ms91xx_crtc_atomic_disable,
 };
 
-static const struct drm_crtc_funcs ms912x_crtc_funcs = {
+static const struct drm_crtc_funcs ms91xx_crtc_funcs = {
 	.atomic_create_state = drm_atomic_helper_crtc_create_state,
 	.destroy = drm_crtc_cleanup,
 	.set_config = drm_atomic_helper_set_config,
@@ -311,67 +311,67 @@ static const struct drm_crtc_funcs ms912x_crtc_funcs = {
 	.atomic_destroy_state = drm_atomic_helper_crtc_destroy_state,
 };
 
-static const struct drm_plane_helper_funcs ms912x_plane_helper_funcs = {
+static const struct drm_plane_helper_funcs ms91xx_plane_helper_funcs = {
 	DRM_GEM_SHADOW_PLANE_HELPER_FUNCS,
-	.atomic_check = ms912x_plane_atomic_check,
-	.atomic_update = ms912x_plane_atomic_update,
+	.atomic_check = ms91xx_plane_atomic_check,
+	.atomic_update = ms91xx_plane_atomic_update,
 };
 
-static const struct drm_plane_funcs ms912x_plane_funcs = {
+static const struct drm_plane_funcs ms91xx_plane_funcs = {
 	.update_plane = drm_atomic_helper_update_plane,
 	.disable_plane = drm_atomic_helper_disable_plane,
 	.destroy = drm_plane_cleanup,
 	DRM_GEM_SHADOW_PLANE_FUNCS,
 };
 
-static const u32 ms912x_plane_formats[] = {
+static const u32 ms91xx_plane_formats[] = {
 	DRM_FORMAT_XRGB8888,
 };
 
-static const u8 ms912x_bulk_out_endpoints[] = {
-	MS912X_BULK_OUT_ENDPOINT, 0
+static const u8 ms91xx_bulk_out_endpoints[] = {
+	MS91XX_BULK_OUT_ENDPOINT, 0
 };
 
-static int ms912x_usb_probe(struct usb_interface *interface,
+static int ms91xx_usb_probe(struct usb_interface *interface,
 			    const struct usb_device_id *id)
 {
 	int ret;
 	unsigned int i;
-	struct ms912x_device *ms912x;
+	struct ms91xx_device *ms91xx;
 	struct drm_device *dev;
 	struct device *dma_dev;
 	struct usb_device *usbdev;
 
-	ms912x = devm_drm_dev_alloc(&interface->dev, &ms912x_drm_driver,
-				    struct ms912x_device, drm);
-	if (IS_ERR(ms912x))
-		return PTR_ERR(ms912x);
+	ms91xx = devm_drm_dev_alloc(&interface->dev, &ms91xx_drm_driver,
+				    struct ms91xx_device, drm);
+	if (IS_ERR(ms91xx))
+		return PTR_ERR(ms91xx);
 
-	ms912x->intf = interface;
-	ret = devm_mutex_init(&interface->dev, &ms912x->ctrl_lock);
+	ms91xx->intf = interface;
+	ret = devm_mutex_init(&interface->dev, &ms91xx->ctrl_lock);
 	if (ret)
 		return ret;
 
-	if (!usb_check_bulk_endpoints(interface, ms912x_bulk_out_endpoints))
+	if (!usb_check_bulk_endpoints(interface, ms91xx_bulk_out_endpoints))
 		return -ENXIO;
 
-	ret = ms912x_read_custom_timing(ms912x);
+	ret = ms91xx_read_custom_timing(ms91xx);
 	if (ret < 0) {
-		drm_warn(&ms912x->drm,
+		drm_warn(&ms91xx->drm,
 			 "failed to read custom timing: %d\n", ret);
 	}
-	for (i = 0; i < ms912x->num_custom_modes; i++) {
-		const struct ms912x_mode *mode = &ms912x->custom_modes[i].mode;
+	for (i = 0; i < ms91xx->num_custom_modes; i++) {
+		const struct ms91xx_mode *mode = &ms91xx->custom_modes[i].mode;
 
-		drm_info(&ms912x->drm,
+		drm_info(&ms91xx->drm,
 			 "custom mode %dx%d@%d uses mode 0x%02x\n",
 			 mode->width, mode->height, mode->hz, mode->mode);
 	}
 
 	usbdev = interface_to_usbdev(interface);
-	ms912x->bulk_pipe =
-		usb_sndbulkpipe(usbdev, MS912X_BULK_OUT_ENDPOINT);
-	dev = &ms912x->drm;
+	ms91xx->bulk_pipe =
+		usb_sndbulkpipe(usbdev, MS91XX_BULK_OUT_ENDPOINT);
+	dev = &ms91xx->drm;
 
 	dma_dev = usb_intf_get_dma_device(interface);
 	if (dma_dev) {
@@ -386,58 +386,58 @@ static int ms912x_usb_probe(struct usb_interface *interface,
 		return ret;
 
 	dev->mode_config.min_width = 0;
-	dev->mode_config.max_width = MS912X_MAX_WIDTH;
+	dev->mode_config.max_width = MS91XX_MAX_WIDTH;
 	dev->mode_config.min_height = 0;
-	dev->mode_config.max_height = MS912X_MAX_HEIGHT;
-	dev->mode_config.funcs = &ms912x_mode_config_funcs;
-	dev->mode_config.helper_private = &ms912x_mode_config_helper_funcs;
+	dev->mode_config.max_height = MS91XX_MAX_HEIGHT;
+	dev->mode_config.funcs = &ms91xx_mode_config_funcs;
+	dev->mode_config.helper_private = &ms91xx_mode_config_helper_funcs;
 
 	/* This stops weird behavior in the device */
-	ret = ms912x_set_resolution(ms912x, &ms912x_mode_list[0]);
+	ret = ms91xx_set_resolution(ms91xx, &ms91xx_mode_list[0]);
 	if (ret)
 		return ret;
 
-	ms912x->workqueue =
+	ms91xx->workqueue =
 		drmm_alloc_ordered_workqueue(dev, DRIVER_NAME, 0);
-	if (IS_ERR(ms912x->workqueue))
-		return PTR_ERR(ms912x->workqueue);
+	if (IS_ERR(ms91xx->workqueue))
+		return PTR_ERR(ms91xx->workqueue);
 
-	ret = ms912x_init_request(ms912x, &ms912x->requests[0],
-				  MS912X_MAX_TRANSFER_LEN);
+	ret = ms91xx_init_request(ms91xx, &ms91xx->requests[0],
+				  MS91XX_MAX_TRANSFER_LEN);
 	if (ret)
 		return ret;
 
-	ret = ms912x_init_request(ms912x, &ms912x->requests[1],
-				  MS912X_MAX_TRANSFER_LEN);
+	ret = ms91xx_init_request(ms91xx, &ms91xx->requests[1],
+				  MS91XX_MAX_TRANSFER_LEN);
 	if (ret)
 		goto err_free_request_0;
 
-	ret = drm_universal_plane_init(dev, &ms912x->plane, 0,
-				       &ms912x_plane_funcs,
-				       ms912x_plane_formats,
-				       ARRAY_SIZE(ms912x_plane_formats), NULL,
+	ret = drm_universal_plane_init(dev, &ms91xx->plane, 0,
+				       &ms91xx_plane_funcs,
+				       ms91xx_plane_formats,
+				       ARRAY_SIZE(ms91xx_plane_formats), NULL,
 				       DRM_PLANE_TYPE_PRIMARY, NULL);
 	if (ret)
 		goto err_free_request_1;
 
-	drm_plane_helper_add(&ms912x->plane, &ms912x_plane_helper_funcs);
-	drm_plane_enable_fb_damage_clips(&ms912x->plane);
-	ms912x_clear_rect(&ms912x->update_rect);
+	drm_plane_helper_add(&ms91xx->plane, &ms91xx_plane_helper_funcs);
+	drm_plane_enable_fb_damage_clips(&ms91xx->plane);
+	ms91xx_clear_rect(&ms91xx->update_rect);
 
-	ret = drm_crtc_init_with_planes(dev, &ms912x->crtc, &ms912x->plane,
-					NULL, &ms912x_crtc_funcs, NULL);
+	ret = drm_crtc_init_with_planes(dev, &ms91xx->crtc, &ms91xx->plane,
+					NULL, &ms91xx_crtc_funcs, NULL);
 	if (ret)
 		goto err_free_request_1;
 
-	drm_crtc_helper_add(&ms912x->crtc, &ms912x_crtc_helper_funcs);
+	drm_crtc_helper_add(&ms91xx->crtc, &ms91xx_crtc_helper_funcs);
 
-	ret = ms912x_connector_init(ms912x);
+	ret = ms91xx_connector_init(ms91xx);
 	if (ret)
 		goto err_free_request_1;
 
 	drm_mode_config_reset(dev);
 
-	usb_set_intfdata(interface, ms912x);
+	usb_set_intfdata(interface, ms91xx);
 
 	drmm_kms_helper_poll_init(dev);
 
@@ -450,29 +450,29 @@ static int ms912x_usb_probe(struct usb_interface *interface,
 	return 0;
 
 err_free_request_1:
-	ms912x_free_request(&ms912x->requests[1]);
+	ms91xx_free_request(&ms91xx->requests[1]);
 err_free_request_0:
-	ms912x_free_request(&ms912x->requests[0]);
+	ms91xx_free_request(&ms91xx->requests[0]);
 	return ret;
 }
 
-static void ms912x_usb_disconnect(struct usb_interface *interface)
+static void ms91xx_usb_disconnect(struct usb_interface *interface)
 {
-	struct ms912x_device *ms912x = usb_get_intfdata(interface);
-	struct drm_device *dev = &ms912x->drm;
+	struct ms91xx_device *ms91xx = usb_get_intfdata(interface);
+	struct drm_device *dev = &ms91xx->drm;
 
 	drm_dev_unplug(dev);
 	drm_atomic_helper_shutdown(dev);
-	ms912x_cancel_transfer_work(ms912x);
-	ms912x_free_request(&ms912x->requests[0]);
-	ms912x_free_request(&ms912x->requests[1]);
+	ms91xx_cancel_transfer_work(ms91xx);
+	ms91xx_free_request(&ms91xx->requests[0]);
+	ms91xx_free_request(&ms91xx->requests[1]);
 }
 
-static void ms912x_usb_shutdown(struct usb_interface *interface)
+static void ms91xx_usb_shutdown(struct usb_interface *interface)
 {
-	struct ms912x_device *ms912x = usb_get_intfdata(interface);
+	struct ms91xx_device *ms91xx = usb_get_intfdata(interface);
 
-	drm_atomic_helper_shutdown(&ms912x->drm);
+	drm_atomic_helper_shutdown(&ms91xx->drm);
 }
 
 static const struct usb_device_id id_table[] = {
@@ -488,16 +488,16 @@ static const struct usb_device_id id_table[] = {
 };
 MODULE_DEVICE_TABLE(usb, id_table);
 
-static struct usb_driver ms912x_driver = {
+static struct usb_driver ms91xx_driver = {
 	.name = DRIVER_NAME,
-	.probe = ms912x_usb_probe,
-	.disconnect = ms912x_usb_disconnect,
-	.suspend = ms912x_usb_suspend,
-	.resume = ms912x_usb_resume,
-	.reset_resume = ms912x_usb_resume,
-	.shutdown = ms912x_usb_shutdown,
+	.probe = ms91xx_usb_probe,
+	.disconnect = ms91xx_usb_disconnect,
+	.suspend = ms91xx_usb_suspend,
+	.resume = ms91xx_usb_resume,
+	.reset_resume = ms91xx_usb_resume,
+	.shutdown = ms91xx_usb_shutdown,
 	.id_table = id_table,
 };
-module_usb_driver(ms912x_driver);
+module_usb_driver(ms91xx_driver);
 MODULE_DESCRIPTION(DRIVER_DESC);
 MODULE_LICENSE("GPL");
