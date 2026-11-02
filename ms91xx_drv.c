@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (C) 2022-2026 Ho Jie Feng <hjf3108@gmail.com>
+ */
 
 #include <linux/array_size.h>
 #include <linux/completion.h>
@@ -127,11 +130,18 @@ ms91xx_get_mode(struct ms91xx_device *ms91xx,
 		const struct ms91xx_mode *custom_mode =
 			&ms91xx->custom_modes[i].mode;
 
+		if ((ms91xx->custom_modes[i].display_mode.flags ^ mode->flags) &
+		    DRM_MODE_FLAG_INTERLACE)
+			continue;
+
 		if (custom_mode->width == width &&
 		    custom_mode->height == height &&
 		    custom_mode->hz == hz)
 			return custom_mode;
 	}
+
+	if (mode->flags & DRM_MODE_FLAG_INTERLACE)
+		return NULL;
 
 	for (i = 0; i < ARRAY_SIZE(ms91xx_mode_list); i++) {
 		if (ms91xx_mode_list[i].width == width &&

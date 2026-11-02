@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (C) 2022-2026 Ho Jie Feng <hjf3108@gmail.com>
+ * Copyright (C) 2023 MacroSilicon Technology Co., Ltd.
+ */
 
 #include <asm/byteorder.h>
 #include <linux/errno.h>
@@ -175,7 +179,7 @@ ms91xx_decode_custom_timing(struct ms91xx_custom_mode *custom_mode,
 	unsigned int hblank, vblank;
 	int refresh;
 
-	if (!hactive || hactive > MS91XX_MAX_WIDTH ||
+	if (!hactive || hactive > MS91XX_MAX_WIDTH || (hactive & 1) ||
 	    !vactive || vactive > MS91XX_MAX_HEIGHT ||
 	    htotal <= hactive || vtotal <= vactive || !pixclk || !vfreq)
 		return -EINVAL;
@@ -196,7 +200,7 @@ ms91xx_decode_custom_timing(struct ms91xx_custom_mode *custom_mode,
 	display_mode->vsync_start = vtotal - voffset;
 	display_mode->vsync_end = display_mode->vsync_start + vsyncwidth;
 	display_mode->vtotal = vtotal;
-	display_mode->type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED;
+	display_mode->type = DRM_MODE_TYPE_DRIVER;
 	display_mode->flags =
 		record->polarity & MS91XX_TIMING_POSITIVE_HSYNC ?
 			DRM_MODE_FLAG_PHSYNC : DRM_MODE_FLAG_NHSYNC;
@@ -264,6 +268,9 @@ int ms91xx_read_custom_timing(struct ms91xx_device *ms91xx)
 
 		ms91xx->num_custom_modes++;
 	}
+
+	if (ms91xx->num_custom_modes)
+		ms91xx->custom_modes[0].display_mode.type |= DRM_MODE_TYPE_PREFERRED;
 
 	return ms91xx->num_custom_modes ? ms91xx->num_custom_modes : error;
 }

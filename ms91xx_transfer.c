@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (C) 2022-2026 Ho Jie Feng <hjf3108@gmail.com>
+ */
 
 #include <asm/byteorder.h>
 #include <linux/align.h>
@@ -251,9 +254,10 @@ int ms91xx_fb_send_rect(struct drm_framebuffer *fb, const struct iosys_map *map,
 	int x, width;
 
 	/* UYVY stores pixels in pairs. Expand damage to a complete pair. */
-	x = ALIGN_DOWN(rect->x1, 2);
-	width = min_t(int, ALIGN(rect->x2, 2), fb->width) - x;
-	rect->x1 = x;
+	x = rect->x1;
+	width = ALIGN(min_t(int, rect->x2, fb->width) - x, 2);
+	if (x + width > fb->width)
+		width -= 2;
 	rect->x2 = x + width;
 	rect->y2 = min_t(unsigned int, rect->y2, fb->height);
 	current_request = &ms91xx->requests[ms91xx->current_request];

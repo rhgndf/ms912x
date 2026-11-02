@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (C) 2022-2026 Ho Jie Feng <hjf3108@gmail.com>
+ */
 
 #include <linux/array_size.h>
 #include <linux/types.h>
@@ -257,6 +260,7 @@ int ms91xx_connector_init(struct ms91xx_device *ms91xx)
 
 	ms91xx->connector.polled =
 		DRM_CONNECTOR_POLL_CONNECT | DRM_CONNECTOR_POLL_DISCONNECT;
+	ms91xx->connector.interlace_allowed = true;
 
 	return drm_connector_attach_encoder(&ms91xx->connector,
 					    &ms91xx->encoder);
