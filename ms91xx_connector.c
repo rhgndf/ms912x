@@ -12,7 +12,6 @@
 #include <drm/drm_device.h>
 #include <drm/drm_edid.h>
 #include <drm/drm_encoder.h>
-#include <drm/drm_mode_config.h>
 #include <drm/drm_modes.h>
 #include <drm/drm_modeset_helper_vtables.h>
 #include <drm/drm_probe_helper.h>
@@ -146,21 +145,6 @@ static int ms91xx_add_ypbpr_modes(struct drm_connector *connector)
 	return ms91xx_add_cea_modes(connector, vics, ARRAY_SIZE(vics));
 }
 
-static int
-ms91xx_add_default_hdmi_vga_modes(struct drm_connector *connector)
-{
-	struct drm_mode_config *mode_config = &connector->dev->mode_config;
-	int count;
-
-	drm_edid_connector_update(connector, NULL);
-	count = drm_add_modes_noedid(connector, mode_config->max_width,
-				     mode_config->max_height);
-	if (count)
-		drm_set_preferred_mode(connector, 1024, 768);
-
-	return count;
-}
-
 static int ms91xx_add_custom_mode(struct drm_connector *connector)
 {
 	struct ms91xx_device *ms91xx = to_ms91xx(connector->dev);
@@ -197,8 +181,10 @@ static int ms91xx_connector_get_modes(struct drm_connector *connector)
 		return ret + ms91xx_add_ypbpr_modes(connector);
 
 	edid = drm_edid_read_custom(connector, ms91xx_read_edid, ms91xx);
-	if (!edid)
-		return ret + ms91xx_add_default_hdmi_vga_modes(connector);
+	if (!edid) {
+		drm_edid_connector_update(connector, NULL);
+		return ret;
+	}
 
 	if (drm_edid_connector_update(connector, edid) >= 0)
 		ret += drm_edid_connector_add_modes(connector);

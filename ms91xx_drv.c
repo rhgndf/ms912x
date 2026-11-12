@@ -159,61 +159,6 @@ ms91xx_get_mode(struct ms91xx_device *ms91xx,
 	return NULL;
 }
 
-static void ms91xx_crtc_atomic_enable(struct drm_crtc *crtc,
-				      struct drm_atomic_commit *state)
-{
-	struct drm_crtc_state *crtc_state =
-		drm_atomic_get_new_crtc_state(state, crtc);
-	struct drm_device *dev = crtc->dev;
-	struct ms91xx_device *ms91xx = to_ms91xx(dev);
-	const struct ms91xx_mode *ms_mode;
-	int ret;
-
-	ms91xx_stop_io(ms91xx);
-
-	ret = ms91xx_power_on(ms91xx);
-	if (ret) {
-		drm_err(dev, "failed to power on display: %d\n", ret);
-		return;
-	}
-
-	ms_mode = ms91xx_get_mode(ms91xx, &crtc_state->mode);
-	if (!ms_mode) {
-		drm_err(dev, "unsupported mode passed to CRTC enable\n");
-		return;
-	}
-
-	ret = ms91xx_set_resolution(ms91xx, ms_mode);
-	if (ret)
-		drm_err(dev, "failed to set display mode: %d\n", ret);
-}
-
-static void ms91xx_crtc_atomic_disable(struct drm_crtc *crtc,
-				       struct drm_atomic_commit *state)
-{
-	struct drm_device *dev = crtc->dev;
-	struct ms91xx_device *ms91xx = to_ms91xx(dev);
-	int ret;
-
-	ms91xx_stop_io(ms91xx);
-	ret = ms91xx_power_off(ms91xx);
-	if (ret && ret != -ENODEV)
-		drm_err(dev, "failed to power off display: %d\n", ret);
-}
-
-static enum drm_mode_status
-ms91xx_crtc_mode_valid(struct drm_crtc *crtc,
-		       const struct drm_display_mode *mode)
-{
-	struct ms91xx_device *ms91xx = to_ms91xx(crtc->dev);
-	const struct ms91xx_mode *ms_mode = ms91xx_get_mode(ms91xx, mode);
-
-	if (!ms_mode)
-		return MODE_BAD;
-
-	return MODE_OK;
-}
-
 static int ms91xx_plane_atomic_check(struct drm_plane *plane,
 				     struct drm_atomic_commit *state)
 {
@@ -312,6 +257,74 @@ static void ms91xx_plane_atomic_update(struct drm_plane *plane,
 	}
 }
 
+static const struct drm_plane_helper_funcs ms91xx_plane_helper_funcs = {
+	DRM_GEM_SHADOW_PLANE_HELPER_FUNCS,
+	.atomic_check = ms91xx_plane_atomic_check,
+	.atomic_update = ms91xx_plane_atomic_update,
+};
+
+static const struct drm_plane_funcs ms91xx_plane_funcs = {
+	.update_plane = drm_atomic_helper_update_plane,
+	.disable_plane = drm_atomic_helper_disable_plane,
+	.destroy = drm_plane_cleanup,
+	DRM_GEM_SHADOW_PLANE_FUNCS,
+};
+
+static void ms91xx_crtc_atomic_enable(struct drm_crtc *crtc,
+				      struct drm_atomic_commit *state)
+{
+	struct drm_crtc_state *crtc_state =
+		drm_atomic_get_new_crtc_state(state, crtc);
+	struct drm_device *dev = crtc->dev;
+	struct ms91xx_device *ms91xx = to_ms91xx(dev);
+	const struct ms91xx_mode *ms_mode;
+	int ret;
+
+	ms91xx_stop_io(ms91xx);
+
+	ret = ms91xx_power_on(ms91xx);
+	if (ret) {
+		drm_dbg(dev, "failed to power on display: %d\n", ret);
+		return;
+	}
+
+	ms_mode = ms91xx_get_mode(ms91xx, &crtc_state->mode);
+	if (!ms_mode) {
+		drm_dbg(dev, "unsupported mode passed to CRTC enable\n");
+		return;
+	}
+
+	ret = ms91xx_set_resolution(ms91xx, ms_mode);
+	if (ret)
+		drm_dbg(dev, "failed to set display mode: %d\n", ret);
+}
+
+static void ms91xx_crtc_atomic_disable(struct drm_crtc *crtc,
+				       struct drm_atomic_commit *state)
+{
+	struct drm_device *dev = crtc->dev;
+	struct ms91xx_device *ms91xx = to_ms91xx(dev);
+	int ret;
+
+	ms91xx_stop_io(ms91xx);
+	ret = ms91xx_power_off(ms91xx);
+	if (ret && ret != -ENODEV)
+		drm_dbg(dev, "failed to power off display: %d\n", ret);
+}
+
+static enum drm_mode_status
+ms91xx_crtc_mode_valid(struct drm_crtc *crtc,
+		       const struct drm_display_mode *mode)
+{
+	struct ms91xx_device *ms91xx = to_ms91xx(crtc->dev);
+	const struct ms91xx_mode *ms_mode = ms91xx_get_mode(ms91xx, mode);
+
+	if (!ms_mode)
+		return MODE_BAD;
+
+	return MODE_OK;
+}
+
 static const struct drm_crtc_helper_funcs ms91xx_crtc_helper_funcs = {
 	.mode_valid = ms91xx_crtc_mode_valid,
 	.atomic_check = drm_crtc_helper_atomic_check,
@@ -326,19 +339,6 @@ static const struct drm_crtc_funcs ms91xx_crtc_funcs = {
 	.page_flip = drm_atomic_helper_page_flip,
 	.atomic_duplicate_state = drm_atomic_helper_crtc_duplicate_state,
 	.atomic_destroy_state = drm_atomic_helper_crtc_destroy_state,
-};
-
-static const struct drm_plane_helper_funcs ms91xx_plane_helper_funcs = {
-	DRM_GEM_SHADOW_PLANE_HELPER_FUNCS,
-	.atomic_check = ms91xx_plane_atomic_check,
-	.atomic_update = ms91xx_plane_atomic_update,
-};
-
-static const struct drm_plane_funcs ms91xx_plane_funcs = {
-	.update_plane = drm_atomic_helper_update_plane,
-	.disable_plane = drm_atomic_helper_disable_plane,
-	.destroy = drm_plane_cleanup,
-	DRM_GEM_SHADOW_PLANE_FUNCS,
 };
 
 static const u32 ms91xx_plane_formats[] = {
