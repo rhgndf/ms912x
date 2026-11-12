@@ -7,16 +7,15 @@
 #ifndef MS91XX_H
 #define MS91XX_H
 
+#include <linux/atomic.h>
 #include <linux/bits.h>
 #include <linux/compiler_attributes.h>
 #include <linux/completion.h>
 #include <linux/container_of.h>
 #include <linux/mutex.h>
-#include <linux/scatterlist.h>
-#include <linux/timer_types.h>
+#include <linux/sizes.h>
 #include <linux/types.h>
 #include <linux/usb.h>
-#include <linux/workqueue.h>
 
 #include <drm/drm_connector.h>
 #include <drm/drm_crtc.h>
@@ -37,6 +36,8 @@ struct iosys_map;
 #define DRIVER_MINOR 0
 
 #define MS91XX_BULK_OUT_ENDPOINT	4
+#define MS91XX_NUM_URBS		8
+#define MS91XX_URB_BUF_SIZE	SZ_128K
 
 #define MS91XX_REQ_TYPE_WRITE_6_BYTES	0xa6
 #define MS91XX_REQ_TYPE_READ_BYTE	0xb5
@@ -82,15 +83,9 @@ enum ms91xx_video_port {
 	MS91XX_VIDEO_PORT_UNKNOWN = 0xff,
 };
 
-struct ms91xx_usb_request {
-	void *transfer_buffer;
+struct ms91xx_transfer {
 	struct ms91xx_device *ms91xx;
-	size_t transfer_len;
-	struct drm_rect transfer_rect;
-	struct sg_table transfer_sgt;
-	struct usb_sg_request sgr;
-	struct work_struct work;
-	struct timer_list timer;
+	struct urb *urb;
 	struct completion done;
 };
 
@@ -120,7 +115,6 @@ struct ms91xx_device {
 	struct usb_interface *intf;
 	unsigned int bulk_pipe;
 	enum ms91xx_video_port port_type;
-	struct workqueue_struct *workqueue;
 	/* Serializes HID control request/response sequences */
 	struct mutex ctrl_lock;
 
@@ -134,11 +128,9 @@ struct ms91xx_device {
 
 	struct drm_rect update_rect;
 
-	/* Double buffer to allow memcpy and transfer
-	 * to happen in parallel
-	 */
-	int current_request;
-	struct ms91xx_usb_request requests[2];
+	unsigned int next_transfer;
+	struct ms91xx_transfer transfers[MS91XX_NUM_URBS];
+	atomic_t needs_reset;
 };
 
 struct ms91xx_request {
@@ -194,11 +186,8 @@ struct ms91xx_custom_timing_record {
 	__le16 vsyncwidth;
 } __packed;
 
-#define MS91XX_FRAME_OVERHEAD 16
 #define MS91XX_MAX_WIDTH 1920
 #define MS91XX_MAX_HEIGHT 1200
-#define MS91XX_MAX_TRANSFER_LEN \
-	(MS91XX_MAX_WIDTH * MS91XX_MAX_HEIGHT * 2 + MS91XX_FRAME_OVERHEAD)
 
 #define to_ms91xx(x) container_of(x, struct ms91xx_device, drm)
 
@@ -215,7 +204,7 @@ int ms91xx_fb_send_rect(struct drm_framebuffer *fb, const struct iosys_map *map,
 			struct drm_format_conv_state *fmtcnv_state,
 			struct drm_rect *rect);
 
-void ms91xx_free_request(struct ms91xx_usb_request *request);
-int ms91xx_init_request(struct ms91xx_device *ms91xx,
-			struct ms91xx_usb_request *request, size_t len);
+void ms91xx_stop_io(struct ms91xx_device *ms91xx);
+void ms91xx_free_urbs(struct ms91xx_device *ms91xx);
+int ms91xx_alloc_urbs(struct ms91xx_device *ms91xx);
 #endif

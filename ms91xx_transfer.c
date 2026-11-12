@@ -5,25 +5,20 @@
 
 #include <asm/byteorder.h>
 #include <linux/align.h>
+#include <linux/atomic.h>
 #include <linux/completion.h>
-#include <linux/container_of.h>
 #include <linux/dma-direction.h>
+#include <linux/err.h>
 #include <linux/errno.h>
 #include <linux/gfp.h>
-#include <linux/highmem.h>
 #include <linux/iosys-map.h>
 #include <linux/jiffies.h>
-#include <linux/math.h>
-#include <linux/mm.h>
-#include <linux/scatterlist.h>
+#include <linux/minmax.h>
 #include <linux/slab.h>
 #include <linux/string.h>
-#include <linux/timer.h>
 #include <linux/types.h>
 #include <linux/unaligned.h>
 #include <linux/usb.h>
-#include <linux/vmalloc.h>
-#include <linux/workqueue.h>
 
 #include <drm/drm_drv.h>
 #include <drm/drm_format_helper.h>
@@ -34,104 +29,135 @@
 
 #include "ms91xx.h"
 
-static void ms91xx_request_timeout(struct timer_list *t)
+#define MS91XX_BULK_TIMEOUT_MS	5000
+
+static void ms91xx_reset(struct ms91xx_device *ms91xx, int error)
 {
-	struct ms91xx_usb_request *request = timer_container_of(request, t, timer);
-
-	usb_sg_cancel(&request->sgr);
-}
-
-static void ms91xx_request_work(struct work_struct *work)
-{
-	struct ms91xx_usb_request *request =
-		container_of(work, struct ms91xx_usb_request, work);
-	struct ms91xx_device *ms91xx = request->ms91xx;
-	struct usb_device *usbdev = interface_to_usbdev(ms91xx->intf);
-	struct usb_sg_request *sgr = &request->sgr;
-	struct sg_table *transfer_sgt = &request->transfer_sgt;
-	int idx, ret;
-
-	if (!drm_dev_enter(&ms91xx->drm, &idx)) {
-		ret = -ENODEV;
-		goto complete;
-	}
-
-	ret = usb_sg_init(sgr, usbdev, ms91xx->bulk_pipe, 0, transfer_sgt->sgl,
-			  transfer_sgt->nents, request->transfer_len,
-			  GFP_KERNEL);
-	if (ret)
-		goto dev_exit;
-
-	mod_timer(&request->timer, jiffies + msecs_to_jiffies(5000));
-	usb_sg_wait(sgr);
-
-	if (!timer_delete_sync(&request->timer))
-		ret = -ETIMEDOUT;
-	else if (sgr->status < 0)
-		ret = sgr->status;
-	else if (sgr->bytes != request->transfer_len)
-		ret = -EIO;
-
-dev_exit:
-	drm_dev_exit(idx);
-complete:
-	if (ret < 0 && ret != -ENODEV)
-		drm_err_ratelimited(&ms91xx->drm,
-				    "failed to send framebuffer: %d\n", ret);
-	complete(&request->done);
-}
-
-void ms91xx_free_request(struct ms91xx_usb_request *request)
-{
-	if (!request->transfer_buffer)
+	if (atomic_xchg(&ms91xx->needs_reset, 1))
 		return;
 
-	timer_shutdown_sync(&request->timer);
-	sg_free_table(&request->transfer_sgt);
-	vfree(request->transfer_buffer);
-	request->transfer_buffer = NULL;
+	drm_err(&ms91xx->drm, "USB transfer failed: %d, resetting adapter\n",
+		error);
+	usb_queue_reset_device(ms91xx->intf);
 }
 
-int ms91xx_init_request(struct ms91xx_device *ms91xx,
-			struct ms91xx_usb_request *request, size_t len)
+static void ms91xx_urb_complete(struct urb *urb)
 {
-	int ret;
-	unsigned int i, num_pages;
-	void *data;
-	struct page **pages;
-	void *ptr;
+	struct ms91xx_transfer *transfer = urb->context;
 
-	data = vmalloc_32(len);
-	if (!data)
-		return -ENOMEM;
-
-	num_pages = DIV_ROUND_UP(len, PAGE_SIZE);
-	pages = kmalloc_array(num_pages, sizeof(struct page *), GFP_KERNEL);
-	if (!pages) {
-		ret = -ENOMEM;
-		goto err_vfree;
+	switch (urb->status) {
+	case -ENOENT:
+	case -ECONNRESET:
+	case -ESHUTDOWN:
+		break;
+	case 0:
+		if (urb->actual_length == urb->transfer_buffer_length)
+			break;
+		fallthrough;
+	default:
+		ms91xx_reset(transfer->ms91xx, urb->status ?: -EIO);
+		break;
 	}
 
-	for (i = 0, ptr = data; i < num_pages; i++, ptr += PAGE_SIZE)
-		pages[i] = vmalloc_to_page(ptr);
-	ret = sg_alloc_table_from_pages(&request->transfer_sgt, pages,
-					num_pages, 0, len, GFP_KERNEL);
-	kfree(pages);
-	if (ret)
-		goto err_vfree;
+	complete(&transfer->done);
+}
 
-	request->transfer_buffer = data;
-	request->ms91xx = ms91xx;
+static struct ms91xx_transfer *
+ms91xx_get_next_urb(struct ms91xx_device *ms91xx)
+{
+	struct ms91xx_transfer *transfer =
+		&ms91xx->transfers[ms91xx->next_transfer];
 
-	init_completion(&request->done);
-	complete(&request->done);
-	timer_setup(&request->timer, ms91xx_request_timeout, 0);
-	INIT_WORK(&request->work, ms91xx_request_work);
+	if (atomic_read(&ms91xx->needs_reset))
+		return ERR_PTR(-EIO);
+
+	if (!wait_for_completion_timeout(&transfer->done,
+					 msecs_to_jiffies(MS91XX_BULK_TIMEOUT_MS))) {
+		ms91xx_reset(ms91xx, -ETIMEDOUT);
+		return ERR_PTR(-ETIMEDOUT);
+	}
+
+	if (atomic_read(&ms91xx->needs_reset)) {
+		complete(&transfer->done);
+		return ERR_PTR(-EIO);
+	}
+
+	ms91xx->next_transfer =
+		(ms91xx->next_transfer + 1) % MS91XX_NUM_URBS;
+
+	return transfer;
+}
+
+static int ms91xx_submit_urb(struct ms91xx_transfer *transfer, size_t len)
+{
+	int ret;
+
+	transfer->urb->transfer_buffer_length = len;
+	ret = usb_submit_urb(transfer->urb, GFP_KERNEL);
+	if (ret) {
+		ms91xx_reset(transfer->ms91xx, ret);
+		complete(&transfer->done);
+	}
+
+	return ret;
+}
+
+void ms91xx_stop_io(struct ms91xx_device *ms91xx)
+{
+	unsigned int i;
+
+	for (i = 0; i < MS91XX_NUM_URBS; i++)
+		usb_kill_urb(ms91xx->transfers[i].urb);
+}
+
+void ms91xx_free_urbs(struct ms91xx_device *ms91xx)
+{
+	unsigned int i;
+
+	for (i = 0; i < MS91XX_NUM_URBS; i++) {
+		usb_kill_urb(ms91xx->transfers[i].urb);
+		usb_free_urb(ms91xx->transfers[i].urb);
+		ms91xx->transfers[i].urb = NULL;
+	}
+}
+
+int ms91xx_alloc_urbs(struct ms91xx_device *ms91xx)
+{
+	struct usb_device *udev = interface_to_usbdev(ms91xx->intf);
+	struct ms91xx_transfer *transfer;
+	struct urb *urb;
+	void *buf;
+	unsigned int i;
+
+	ms91xx->next_transfer = 0;
+	atomic_set(&ms91xx->needs_reset, 0);
+
+	for (i = 0; i < MS91XX_NUM_URBS; i++) {
+		transfer = &ms91xx->transfers[i];
+		transfer->ms91xx = ms91xx;
+		init_completion(&transfer->done);
+		complete(&transfer->done);
+
+		urb = usb_alloc_urb(0, GFP_KERNEL);
+		if (!urb)
+			goto err_free_urbs;
+		transfer->urb = urb;
+
+		buf = kmalloc(MS91XX_URB_BUF_SIZE, GFP_KERNEL);
+		if (!buf)
+			goto err_free_urbs;
+
+		usb_fill_bulk_urb(urb, udev, ms91xx->bulk_pipe, buf,
+				  MS91XX_URB_BUF_SIZE, ms91xx_urb_complete,
+				  transfer);
+		urb->transfer_flags |= URB_FREE_BUFFER;
+	}
+
 	return 0;
 
-err_vfree:
-	vfree(data);
-	return ret;
+err_free_urbs:
+	ms91xx_free_urbs(ms91xx);
+	return -ENOMEM;
 }
 
 static inline unsigned int ms91xx_rgb_to_y(unsigned int r, unsigned int g,
@@ -200,58 +226,18 @@ static void ms91xx_xrgb_to_yuv422_line(u8 *transfer_buffer,
 static const u8 ms91xx_end_of_buffer[] = { 0xff, 0xc0, 0x00, 0x00,
 				    0x00, 0x00, 0x00, 0x00 };
 
-static int ms91xx_fb_xrgb8888_to_yuv422(void *dst,
-					const struct iosys_map *src,
-					struct drm_framebuffer *fb,
-					const struct drm_rect *rect,
-					struct drm_format_conv_state *fmtcnv_state)
-{
-	struct ms91xx_frame_update_header *header = dst;
-	struct iosys_map fb_map;
-	u32 position, dimensions;
-	int i, x, y1, y2, width;
-	__le32 *temp_buffer;
-
-	y1 = rect->y1;
-	y2 = rect->y2;
-	x = rect->x1;
-	width = drm_rect_width(rect);
-
-	temp_buffer = drm_format_conv_state_reserve(fmtcnv_state,
-						    width * sizeof(*temp_buffer),
-						    GFP_KERNEL);
-	if (!temp_buffer)
-		return -ENOMEM;
-
-	header->marker = cpu_to_be16(0xff00);
-	position = ((x & 0xfff) << 12) | (y1 & 0xfff);
-	dimensions = ((width & 0xfff) << 12) |
-		     (drm_rect_height(rect) & 0xfff);
-	put_unaligned_be24(position, header->position);
-	put_unaligned_be24(dimensions, header->dimensions);
-	dst += sizeof(*header);
-
-	fb_map = IOSYS_MAP_INIT_OFFSET(src, y1 * fb->pitches[0]);
-	for (i = y1; i < y2; i++) {
-		ms91xx_xrgb_to_yuv422_line(dst, &fb_map, x * 4, width,
-					   temp_buffer);
-		iosys_map_incr(&fb_map, fb->pitches[0]);
-		dst += width * 2;
-	}
-
-	memcpy(dst, ms91xx_end_of_buffer, sizeof(ms91xx_end_of_buffer));
-	return 0;
-}
-
 int ms91xx_fb_send_rect(struct drm_framebuffer *fb, const struct iosys_map *map,
 			struct drm_format_conv_state *fmtcnv_state,
 			struct drm_rect *rect)
 {
-	int ret = 0, idx;
 	struct ms91xx_device *ms91xx = to_ms91xx(fb->dev);
-	struct drm_device *drm = &ms91xx->drm;
-	struct ms91xx_usb_request *current_request;
-	int x, width;
+	struct ms91xx_frame_update_header *header;
+	struct ms91xx_transfer *transfer;
+	struct iosys_map fb_map;
+	__le32 *temp_buffer;
+	size_t len, trailer_len;
+	u32 position, dimensions;
+	int idx, ret, x, y, width;
 
 	/* UYVY stores pixels in pairs. Expand damage to a complete pair. */
 	x = rect->x1;
@@ -260,41 +246,89 @@ int ms91xx_fb_send_rect(struct drm_framebuffer *fb, const struct iosys_map *map,
 		width -= 2;
 	rect->x2 = x + width;
 	rect->y2 = min_t(unsigned int, rect->y2, fb->height);
-	current_request = &ms91xx->requests[ms91xx->current_request];
+	if (!drm_rect_visible(rect))
+		return 0;
 
-	if (!drm_dev_enter(drm, &idx))
+	if (!drm_dev_enter(&ms91xx->drm, &idx))
 		return -ENODEV;
 
-	/* Transfer buffer still in use, drop this frame. */
-	if (!wait_for_completion_timeout(&current_request->done,
-					 msecs_to_jiffies(10))) {
-		ret = -ETIMEDOUT;
+	temp_buffer = drm_format_conv_state_reserve(fmtcnv_state,
+						    width * sizeof(*temp_buffer),
+						    GFP_KERNEL);
+	if (!temp_buffer) {
+		ret = -ENOMEM;
 		goto dev_exit;
 	}
 
 	ret = drm_gem_fb_begin_cpu_access(fb, DMA_FROM_DEVICE);
-	if (ret < 0)
-		goto request_complete;
+	if (ret)
+		goto dev_exit;
 
-	ret = ms91xx_fb_xrgb8888_to_yuv422(current_request->transfer_buffer,
-					   map, fb, rect, fmtcnv_state);
-	if (!ret) {
-		current_request->transfer_len =
-			width * 2 * drm_rect_height(rect) + MS91XX_FRAME_OVERHEAD;
-		flush_kernel_vmap_range(current_request->transfer_buffer,
-					current_request->transfer_len);
+	transfer = ms91xx_get_next_urb(ms91xx);
+	if (IS_ERR(transfer)) {
+		ret = PTR_ERR(transfer);
+		goto end_cpu_access;
 	}
 
+	/* One rectangle remains one update, even when it spans several URBs. */
+	header = transfer->urb->transfer_buffer;
+	header->marker = cpu_to_be16(0xff00);
+	position = ((rect->x1 & 0xfff) << 12) | (rect->y1 & 0xfff);
+	dimensions = ((width & 0xfff) << 12) |
+		     (drm_rect_height(rect) & 0xfff);
+	put_unaligned_be24(position, header->position);
+	put_unaligned_be24(dimensions, header->dimensions);
+	len = sizeof(*header);
+
+	fb_map = IOSYS_MAP_INIT_OFFSET(map, rect->y1 * fb->pitches[0]);
+	for (y = rect->y1; y < rect->y2; y++) {
+		for (x = rect->x1; x < rect->x2;) {
+			unsigned int pixels =
+				min_t(unsigned int, rect->x2 - x,
+				      (MS91XX_URB_BUF_SIZE - len) / 2);
+
+			ms91xx_xrgb_to_yuv422_line(
+				transfer->urb->transfer_buffer + len,
+				&fb_map, x * 4, pixels, temp_buffer);
+			len += pixels * 2;
+			x += pixels;
+			if (len < MS91XX_URB_BUF_SIZE)
+				continue;
+
+			ret = ms91xx_submit_urb(transfer, len);
+			if (ret)
+				goto end_cpu_access;
+			transfer = ms91xx_get_next_urb(ms91xx);
+			if (IS_ERR(transfer)) {
+				ret = PTR_ERR(transfer);
+				goto end_cpu_access;
+			}
+			len = 0;
+		}
+		iosys_map_incr(&fb_map, fb->pitches[0]);
+	}
+
+	trailer_len = min_t(size_t, sizeof(ms91xx_end_of_buffer),
+			    MS91XX_URB_BUF_SIZE - len);
+	memcpy(transfer->urb->transfer_buffer + len, ms91xx_end_of_buffer,
+	       trailer_len);
+	ret = ms91xx_submit_urb(transfer, len + trailer_len);
+	if (ret || trailer_len == sizeof(ms91xx_end_of_buffer))
+		goto end_cpu_access;
+
+	transfer = ms91xx_get_next_urb(ms91xx);
+	if (IS_ERR(transfer)) {
+		ret = PTR_ERR(transfer);
+		goto end_cpu_access;
+	}
+	memcpy(transfer->urb->transfer_buffer,
+	       ms91xx_end_of_buffer + trailer_len,
+	       sizeof(ms91xx_end_of_buffer) - trailer_len);
+	ret = ms91xx_submit_urb(transfer,
+				sizeof(ms91xx_end_of_buffer) - trailer_len);
+
+end_cpu_access:
 	drm_gem_fb_end_cpu_access(fb, DMA_FROM_DEVICE);
-	if (ret < 0)
-		goto request_complete;
-
-	queue_work(ms91xx->workqueue, &current_request->work);
-	ms91xx->current_request = 1 - ms91xx->current_request;
-	goto dev_exit;
-
-request_complete:
-	complete(&current_request->done);
 dev_exit:
 	drm_dev_exit(idx);
 	return ret;

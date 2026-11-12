@@ -4,10 +4,10 @@
  */
 
 #include <linux/array_size.h>
-#include <linux/completion.h>
 #include <linux/device.h>
 #include <linux/err.h>
 #include <linux/errno.h>
+#include <linux/gfp.h>
 #include <linux/fs.h>
 #include <linux/limits.h>
 #include <linux/minmax.h>
@@ -16,7 +16,6 @@
 #include <linux/pm.h>
 #include <linux/types.h>
 #include <linux/usb.h>
-#include <linux/workqueue.h>
 
 #include <drm/clients/drm_client_setup.h>
 #include <drm/drm_atomic.h>
@@ -27,6 +26,7 @@
 #include <drm/drm_drv.h>
 #include <drm/drm_fbdev_shmem.h>
 #include <drm/drm_file.h>
+#include <drm/drm_format_helper.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_framebuffer.h>
 #include <drm/drm_gem.h>
@@ -49,8 +49,14 @@ static int ms91xx_usb_suspend(struct usb_interface *interface,
 			      pm_message_t message)
 {
 	struct ms91xx_device *ms91xx = usb_get_intfdata(interface);
+	int ret;
 
-	return drm_mode_config_helper_suspend(&ms91xx->drm);
+	ret = drm_mode_config_helper_suspend(&ms91xx->drm);
+	if (ret)
+		return ret;
+
+	ms91xx_stop_io(ms91xx);
+	return 0;
 }
 
 static int ms91xx_usb_resume(struct usb_interface *interface)
@@ -163,6 +169,8 @@ static void ms91xx_crtc_atomic_enable(struct drm_crtc *crtc,
 	const struct ms91xx_mode *ms_mode;
 	int ret;
 
+	ms91xx_stop_io(ms91xx);
+
 	ret = ms91xx_power_on(ms91xx);
 	if (ret) {
 		drm_err(dev, "failed to power on display: %d\n", ret);
@@ -180,18 +188,6 @@ static void ms91xx_crtc_atomic_enable(struct drm_crtc *crtc,
 		drm_err(dev, "failed to set display mode: %d\n", ret);
 }
 
-static void ms91xx_cancel_transfer_work(struct ms91xx_device *ms91xx)
-{
-	unsigned int i;
-
-	for (i = 0; i < ARRAY_SIZE(ms91xx->requests); i++) {
-		struct ms91xx_usb_request *request = &ms91xx->requests[i];
-
-		if (cancel_work_sync(&request->work))
-			complete(&request->done);
-	}
-}
-
 static void ms91xx_crtc_atomic_disable(struct drm_crtc *crtc,
 				       struct drm_atomic_commit *state)
 {
@@ -199,7 +195,7 @@ static void ms91xx_crtc_atomic_disable(struct drm_crtc *crtc,
 	struct ms91xx_device *ms91xx = to_ms91xx(dev);
 	int ret;
 
-	ms91xx_cancel_transfer_work(ms91xx);
+	ms91xx_stop_io(ms91xx);
 	ret = ms91xx_power_off(ms91xx);
 	if (ret && ret != -ENODEV)
 		drm_err(dev, "failed to power off display: %d\n", ret);
@@ -224,6 +220,8 @@ static int ms91xx_plane_atomic_check(struct drm_plane *plane,
 	struct drm_plane_state *old_plane_state;
 	struct drm_plane_state *new_plane_state;
 	struct drm_crtc_state *crtc_state = NULL;
+	struct drm_shadow_plane_state *shadow_plane_state;
+	int ret;
 
 	old_plane_state = drm_atomic_get_old_plane_state(state, plane);
 	new_plane_state = drm_atomic_get_new_plane_state(state, plane);
@@ -239,10 +237,19 @@ static int ms91xx_plane_atomic_check(struct drm_plane *plane,
 		old_plane_state->fb != new_plane_state->fb ||
 		(crtc_state && drm_atomic_crtc_needs_modeset(crtc_state));
 
-	return drm_atomic_helper_check_plane_state(new_plane_state, crtc_state,
-						   DRM_PLANE_NO_SCALING,
-						   DRM_PLANE_NO_SCALING,
-						   false, false);
+	ret = drm_atomic_helper_check_plane_state(new_plane_state, crtc_state,
+						 DRM_PLANE_NO_SCALING,
+						 DRM_PLANE_NO_SCALING, false, false);
+	if (ret || !new_plane_state->visible)
+		return ret;
+
+	shadow_plane_state = to_drm_shadow_plane_state(new_plane_state);
+	if (!drm_format_conv_state_reserve(&shadow_plane_state->fmtcnv_state,
+					  new_plane_state->fb->width * sizeof(u32),
+					  GFP_KERNEL))
+		return -ENOMEM;
+
+	return 0;
 }
 
 static void ms91xx_clear_rect(struct drm_rect *rect)
@@ -270,7 +277,6 @@ static void ms91xx_plane_atomic_update(struct drm_plane *plane,
 	struct drm_crtc_state *new_crtc_state;
 	struct drm_shadow_plane_state *shadow_plane_state;
 	struct ms91xx_device *ms91xx = to_ms91xx(plane->dev);
-	struct ms91xx_usb_request *current_request, *previous_request;
 	struct drm_rect current_rect, rect;
 
 	old_plane_state = drm_atomic_get_old_plane_state(state, plane);
@@ -288,20 +294,6 @@ static void ms91xx_plane_atomic_update(struct drm_plane *plane,
 
 	if (drm_atomic_helper_damage_merged(old_plane_state, new_plane_state,
 					    &current_rect)) {
-		current_request = &ms91xx->requests[ms91xx->current_request];
-		previous_request = &ms91xx->requests[!ms91xx->current_request];
-
-		/* Latency reduction: requeue with the latest frame data. */
-		if (cancel_work(&previous_request->work)) {
-			complete(&previous_request->done);
-			ms91xx_merge_rects(&current_rect, &current_rect,
-					   &previous_request->transfer_rect);
-			current_request = previous_request;
-			ms91xx->current_request = !ms91xx->current_request;
-		}
-
-		current_request->transfer_rect = current_rect;
-
 		/*
 		 * The device double buffers, so we need to send the update
 		 * rects of the last two frames.
@@ -422,20 +414,9 @@ static int ms91xx_usb_probe(struct usb_interface *interface,
 	if (ret)
 		return ret;
 
-	ms91xx->workqueue =
-		drmm_alloc_ordered_workqueue(dev, DRIVER_NAME, 0);
-	if (IS_ERR(ms91xx->workqueue))
-		return PTR_ERR(ms91xx->workqueue);
-
-	ret = ms91xx_init_request(ms91xx, &ms91xx->requests[0],
-				  MS91XX_MAX_TRANSFER_LEN);
+	ret = ms91xx_alloc_urbs(ms91xx);
 	if (ret)
 		return ret;
-
-	ret = ms91xx_init_request(ms91xx, &ms91xx->requests[1],
-				  MS91XX_MAX_TRANSFER_LEN);
-	if (ret)
-		goto err_free_request_0;
 
 	ret = drm_universal_plane_init(dev, &ms91xx->plane, 0,
 				       &ms91xx_plane_funcs,
@@ -443,7 +424,7 @@ static int ms91xx_usb_probe(struct usb_interface *interface,
 				       ARRAY_SIZE(ms91xx_plane_formats), NULL,
 				       DRM_PLANE_TYPE_PRIMARY, NULL);
 	if (ret)
-		goto err_free_request_1;
+		goto err_free_urbs;
 
 	drm_plane_helper_add(&ms91xx->plane, &ms91xx_plane_helper_funcs);
 	drm_plane_enable_fb_damage_clips(&ms91xx->plane);
@@ -452,13 +433,13 @@ static int ms91xx_usb_probe(struct usb_interface *interface,
 	ret = drm_crtc_init_with_planes(dev, &ms91xx->crtc, &ms91xx->plane,
 					NULL, &ms91xx_crtc_funcs, NULL);
 	if (ret)
-		goto err_free_request_1;
+		goto err_free_urbs;
 
 	drm_crtc_helper_add(&ms91xx->crtc, &ms91xx_crtc_helper_funcs);
 
 	ret = ms91xx_connector_init(ms91xx);
 	if (ret)
-		goto err_free_request_1;
+		goto err_free_urbs;
 
 	drm_mode_config_reset(dev);
 
@@ -468,16 +449,14 @@ static int ms91xx_usb_probe(struct usb_interface *interface,
 
 	ret = drm_dev_register(dev, 0);
 	if (ret)
-		goto err_free_request_1;
+		goto err_free_urbs;
 
 	drm_client_setup(dev, NULL);
 
 	return 0;
 
-err_free_request_1:
-	ms91xx_free_request(&ms91xx->requests[1]);
-err_free_request_0:
-	ms91xx_free_request(&ms91xx->requests[0]);
+err_free_urbs:
+	ms91xx_free_urbs(ms91xx);
 	return ret;
 }
 
@@ -488,9 +467,7 @@ static void ms91xx_usb_disconnect(struct usb_interface *interface)
 
 	drm_dev_unplug(dev);
 	drm_atomic_helper_shutdown(dev);
-	ms91xx_cancel_transfer_work(ms91xx);
-	ms91xx_free_request(&ms91xx->requests[0]);
-	ms91xx_free_request(&ms91xx->requests[1]);
+	ms91xx_free_urbs(ms91xx);
 }
 
 static void ms91xx_usb_shutdown(struct usb_interface *interface)
@@ -498,6 +475,7 @@ static void ms91xx_usb_shutdown(struct usb_interface *interface)
 	struct ms91xx_device *ms91xx = usb_get_intfdata(interface);
 
 	drm_atomic_helper_shutdown(&ms91xx->drm);
+	ms91xx_stop_io(ms91xx);
 }
 
 static const struct usb_device_id id_table[] = {
