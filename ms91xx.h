@@ -41,6 +41,7 @@ struct iosys_map;
 
 #define MS91XX_REQ_TYPE_WRITE_6_BYTES	0xa6
 #define MS91XX_REQ_TYPE_READ_BYTE	0xb5
+#define MS91XX_REQ_TYPE_WRITE_BYTE	0xb6
 #define MS91XX_REQ_TYPE_READ_FLASH	0xf5
 
 #define MS91XX_REG_VIDEO_PORT		0x0031
@@ -50,6 +51,18 @@ struct iosys_map;
 #define MS91XX_REG_MODE_SEQUENCE_0	0x0030
 #define MS91XX_REG_MODE_SEQUENCE_1	0x0033
 #define MS91XX_REG_MODE_SEQUENCE_2	0xc620
+
+/* Live timing registers, separate from the custom timing records in flash. */
+#define MS912X_REG_TIMING_POLARITY	0xc621
+#define MS912X_REG_TIMING_VALUES	0xc622
+#define MS912X_REG_TIMING_GENERATOR	0xc636
+#define MS912X_REG_OUTPUT_SIZE		0xc464
+#define MS913X_REG_TIMING_GENERATOR	0x10c1
+#define MS913X_REG_TIMING_POLARITY	0x10d1
+#define MS913X_REG_TIMING_VALUES	0x10d2
+#define MS913X_REG_OUTPUT_SIZE		0x1319
+
+#define MS91XX_MODE_PROGRAMMABLE	0x00
 
 #define MS91XX_CMD_RESOLUTION		0x01
 #define MS91XX_CMD_MODE			0x02
@@ -101,6 +114,8 @@ struct ms91xx_custom_mode {
 	struct drm_display_mode display_mode;
 };
 
+struct ms91xx_chip;
+
 #define MS91XX_PIXFMT_RGB888		0x11
 #define MS91XX_PIXFMT_UYVY		0x22
 #define MS91XX_BYTE_SELECT_UYVY		0x00
@@ -115,6 +130,7 @@ struct ms91xx_device {
 	struct usb_interface *intf;
 	unsigned int bulk_pipe;
 	enum ms91xx_video_port port_type;
+	const struct ms91xx_chip *chip;
 	/* Serializes HID control request/response sequences */
 	struct mutex ctrl_lock;
 
@@ -192,10 +208,14 @@ struct ms91xx_custom_timing_record {
 #define to_ms91xx(x) container_of(x, struct ms91xx_device, drm)
 
 int ms91xx_read_byte(struct ms91xx_device *ms91xx, u16 address);
+int ms91xx_detect_chip(struct ms91xx_device *ms91xx);
 int ms91xx_read_custom_timing(struct ms91xx_device *ms91xx);
 int ms91xx_connector_init(struct ms91xx_device *ms91xx);
+enum drm_mode_status
+ms91xx_programmable_mode_valid(const struct drm_display_mode *mode);
 int ms91xx_set_resolution(struct ms91xx_device *ms91xx,
-			  const struct ms91xx_mode *mode);
+			  const struct ms91xx_mode *mode,
+			  const struct drm_display_mode *timing);
 
 int ms91xx_power_on(struct ms91xx_device *ms91xx);
 int ms91xx_power_off(struct ms91xx_device *ms91xx);

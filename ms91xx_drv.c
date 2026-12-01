@@ -4,6 +4,7 @@
  */
 
 #include <linux/array_size.h>
+#include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/err.h>
 #include <linux/errno.h>
@@ -121,9 +122,19 @@ static const struct ms91xx_mode ms91xx_mode_list[] = {
 	MS91XX_MODE(1920, 1080, 60, 0x81), /* 60.00 Hz */
 };
 
+#define MS91XX_POWER_ON_DELAY_MS	100
+
+static bool ms91xx_can_program_timings(const struct ms91xx_device *ms91xx)
+{
+	return ms91xx->chip &&
+	       (ms91xx->port_type == MS91XX_VIDEO_PORT_HDMI ||
+		ms91xx->port_type == MS91XX_VIDEO_PORT_VGA ||
+		ms91xx->port_type == MS91XX_VIDEO_PORT_DIGITAL);
+}
+
 static const struct ms91xx_mode *
 ms91xx_get_mode(struct ms91xx_device *ms91xx,
-		const struct drm_display_mode *mode)
+		const struct drm_display_mode *mode, bool programmable)
 {
 	unsigned int i;
 	int width = mode->hdisplay;
@@ -131,20 +142,24 @@ ms91xx_get_mode(struct ms91xx_device *ms91xx,
 	int hz = drm_mode_vrefresh(mode);
 
 	for (i = 0; i < ms91xx->num_custom_modes; i++) {
-		const struct ms91xx_mode *custom_mode =
-			&ms91xx->custom_modes[i].mode;
+		const struct ms91xx_custom_mode *custom = &ms91xx->custom_modes[i];
 
-		if ((ms91xx->custom_modes[i].display_mode.flags ^ mode->flags) &
-		    DRM_MODE_FLAG_INTERLACE)
-			continue;
-
-		if (custom_mode->width == width &&
-		    custom_mode->height == height &&
-		    custom_mode->hz == hz)
-			return custom_mode;
+		if (programmable) {
+			if (custom->display_mode.clock == mode->clock &&
+			    drm_mode_match(&custom->display_mode, mode,
+					   DRM_MODE_MATCH_TIMINGS |
+					   DRM_MODE_MATCH_FLAGS |
+					   DRM_MODE_MATCH_3D_FLAGS))
+				return &custom->mode;
+		} else if (!((custom->display_mode.flags ^ mode->flags) &
+			     DRM_MODE_FLAG_INTERLACE) &&
+			   custom->mode.width == width &&
+			   custom->mode.height == height && custom->mode.hz == hz) {
+			return &custom->mode;
+		}
 	}
 
-	if (mode->flags & DRM_MODE_FLAG_INTERLACE)
+	if (programmable || (mode->flags & DRM_MODE_FLAG_INTERLACE))
 		return NULL;
 
 	for (i = 0; i < ARRAY_SIZE(ms91xx_mode_list); i++) {
@@ -155,6 +170,20 @@ ms91xx_get_mode(struct ms91xx_device *ms91xx,
 		}
 	}
 	return NULL;
+}
+
+static enum drm_mode_status
+ms91xx_select_mode(struct ms91xx_device *ms91xx,
+		    const struct drm_display_mode *mode,
+		    const struct ms91xx_mode **firmware_mode)
+{
+	bool programmable = ms91xx_can_program_timings(ms91xx);
+
+	*firmware_mode = ms91xx_get_mode(ms91xx, mode, programmable);
+	if (*firmware_mode)
+		return MODE_OK;
+
+	return programmable ? ms91xx_programmable_mode_valid(mode) : MODE_BAD;
 }
 
 static int ms91xx_plane_atomic_check(struct drm_plane *plane,
@@ -264,8 +293,11 @@ static const struct drm_plane_funcs ms91xx_plane_funcs = {
 static void ms91xx_crtc_atomic_enable(struct drm_crtc *crtc,
 				      struct drm_atomic_commit *state)
 {
+	const struct drm_crtc_state *old_crtc_state =
+		drm_atomic_get_old_crtc_state(state, crtc);
 	struct drm_crtc_state *crtc_state =
 		drm_atomic_get_new_crtc_state(state, crtc);
+	const struct drm_display_mode *mode = &crtc_state->mode;
 	struct drm_device *dev = crtc->dev;
 	struct ms91xx_device *ms91xx = to_ms91xx(dev);
 	const struct ms91xx_mode *ms_mode;
@@ -273,19 +305,33 @@ static void ms91xx_crtc_atomic_enable(struct drm_crtc *crtc,
 
 	ms91xx_stop_io(ms91xx);
 
-	ret = ms91xx_power_on(ms91xx);
-	if (ret) {
-		drm_dbg(dev, "failed to power on display: %d\n", ret);
-		return;
-	}
-
-	ms_mode = ms91xx_get_mode(ms91xx, &crtc_state->mode);
-	if (!ms_mode) {
+	if (ms91xx_select_mode(ms91xx, mode, &ms_mode) != MODE_OK) {
 		drm_dbg(dev, "unsupported mode passed to CRTC enable\n");
 		return;
 	}
 
-	ret = ms91xx_set_resolution(ms91xx, ms_mode);
+	/* Powering on again may asynchronously restore the firmware default mode. */
+	if (!old_crtc_state->active) {
+		ret = ms91xx_power_on(ms91xx);
+		if (ret) {
+			drm_dbg(dev, "failed to power on display: %d\n", ret);
+			return;
+		}
+
+		msleep(MS91XX_POWER_ON_DELAY_MS);
+	}
+
+	if (ms_mode) {
+		ret = ms91xx_set_resolution(ms91xx, ms_mode, NULL);
+	} else {
+		const struct ms91xx_mode custom = {
+			.width = mode->hdisplay,
+			.height = mode->vdisplay,
+			.mode = MS91XX_MODE_PROGRAMMABLE,
+		};
+
+		ret = ms91xx_set_resolution(ms91xx, &custom, mode);
+	}
 	if (ret)
 		drm_dbg(dev, "failed to set display mode: %d\n", ret);
 }
@@ -293,11 +339,16 @@ static void ms91xx_crtc_atomic_enable(struct drm_crtc *crtc,
 static void ms91xx_crtc_atomic_disable(struct drm_crtc *crtc,
 				       struct drm_atomic_commit *state)
 {
+	const struct drm_crtc_state *crtc_state =
+		drm_atomic_get_new_crtc_state(state, crtc);
 	struct drm_device *dev = crtc->dev;
 	struct ms91xx_device *ms91xx = to_ms91xx(dev);
 	int ret;
 
 	ms91xx_stop_io(ms91xx);
+	if (crtc_state->active)
+		return;
+
 	ret = ms91xx_power_off(ms91xx);
 	if (ret && ret != -ENODEV)
 		drm_dbg(dev, "failed to power off display: %d\n", ret);
@@ -308,12 +359,9 @@ ms91xx_crtc_mode_valid(struct drm_crtc *crtc,
 		       const struct drm_display_mode *mode)
 {
 	struct ms91xx_device *ms91xx = to_ms91xx(crtc->dev);
-	const struct ms91xx_mode *ms_mode = ms91xx_get_mode(ms91xx, mode);
+	const struct ms91xx_mode *ms_mode;
 
-	if (!ms_mode)
-		return MODE_BAD;
-
-	return MODE_OK;
+	return ms91xx_select_mode(ms91xx, mode, &ms_mode);
 }
 
 static const struct drm_crtc_helper_funcs ms91xx_crtc_helper_funcs = {
@@ -363,10 +411,13 @@ static int ms91xx_usb_probe(struct usb_interface *interface,
 	if (!usb_check_bulk_endpoints(interface, ms91xx_bulk_out_endpoints))
 		return -ENXIO;
 
-	ret = ms91xx_read_custom_timing(ms91xx);
-	if (ret < 0) {
-		drm_warn(&ms91xx->drm,
-			 "failed to read custom timing: %d\n", ret);
+	ret = ms91xx_detect_chip(ms91xx);
+	if (ret) {
+		drm_warn(&ms91xx->drm, "unknown chip, using the mode table: %d\n", ret);
+	} else {
+		ret = ms91xx_read_custom_timing(ms91xx);
+		if (ret < 0)
+			drm_warn(&ms91xx->drm, "failed to read custom timing: %d\n", ret);
 	}
 	for (i = 0; i < ms91xx->num_custom_modes; i++) {
 		const struct ms91xx_mode *mode = &ms91xx->custom_modes[i].mode;
@@ -401,7 +452,12 @@ static int ms91xx_usb_probe(struct usb_interface *interface,
 	dev->mode_config.helper_private = &ms91xx_mode_config_helper_funcs;
 
 	/* This stops weird behavior in the device */
-	ret = ms91xx_set_resolution(ms91xx, &ms91xx_mode_list[0]);
+	ret = ms91xx_set_resolution(ms91xx, &ms91xx_mode_list[0], NULL);
+	if (ret)
+		return ret;
+
+	/* Match the initially inactive CRTC state. */
+	ret = ms91xx_power_off(ms91xx);
 	if (ret)
 		return ret;
 
