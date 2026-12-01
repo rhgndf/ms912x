@@ -118,10 +118,10 @@ struct ms91xx_device {
 	/* Serializes HID control request/response sequences */
 	struct mutex ctrl_lock;
 
-	struct drm_connector connector;
-	struct drm_encoder encoder;
-	struct drm_crtc crtc;
 	struct drm_plane plane;
+	struct drm_crtc crtc;
+	struct drm_encoder encoder;
+	struct drm_connector connector;
 
 	struct ms91xx_custom_mode custom_modes[2];
 	unsigned int num_custom_modes;
@@ -202,7 +202,7 @@ int ms91xx_power_off(struct ms91xx_device *ms91xx);
 
 int ms91xx_fb_send_rect(struct drm_framebuffer *fb, const struct iosys_map *map,
 			struct drm_format_conv_state *fmtcnv_state,
-			struct drm_rect *rect);
+			const struct drm_rect *rect, const struct drm_rect *src);
 
 void ms91xx_stop_io(struct ms91xx_device *ms91xx);
 void ms91xx_free_urbs(struct ms91xx_device *ms91xx);

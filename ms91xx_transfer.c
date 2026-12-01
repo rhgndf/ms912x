@@ -228,7 +228,7 @@ static const u8 ms91xx_end_of_buffer[] = { 0xff, 0xc0, 0x00, 0x00,
 
 int ms91xx_fb_send_rect(struct drm_framebuffer *fb, const struct iosys_map *map,
 			struct drm_format_conv_state *fmtcnv_state,
-			struct drm_rect *rect)
+			const struct drm_rect *rect, const struct drm_rect *src)
 {
 	struct ms91xx_device *ms91xx = to_ms91xx(fb->dev);
 	struct ms91xx_frame_update_header *header;
@@ -237,17 +237,12 @@ int ms91xx_fb_send_rect(struct drm_framebuffer *fb, const struct iosys_map *map,
 	__le32 *temp_buffer;
 	size_t len, trailer_len;
 	u32 position, dimensions;
-	int idx, ret, x, y, width;
+	int idx, ret, x, y, x1, x2, width;
 
 	/* UYVY stores pixels in pairs. Expand damage to a complete pair. */
-	x = rect->x1;
-	width = ALIGN(min_t(int, rect->x2, fb->width) - x, 2);
-	if (x + width > fb->width)
-		width -= 2;
-	rect->x2 = x + width;
-	rect->y2 = min_t(unsigned int, rect->y2, fb->height);
-	if (!drm_rect_visible(rect))
-		return 0;
+	x1 = ALIGN_DOWN(rect->x1 - src->x1, 2);
+	x2 = ALIGN(rect->x2 - src->x1, 2);
+	width = x2 - x1;
 
 	if (!drm_dev_enter(&ms91xx->drm, &idx))
 		return -ENODEV;
@@ -273,18 +268,21 @@ int ms91xx_fb_send_rect(struct drm_framebuffer *fb, const struct iosys_map *map,
 	/* One rectangle remains one update, even when it spans several URBs. */
 	header = transfer->urb->transfer_buffer;
 	header->marker = cpu_to_be16(0xff00);
-	position = ((rect->x1 & 0xfff) << 12) | (rect->y1 & 0xfff);
+	position = (x1 << 12) | (rect->y1 - src->y1);
 	dimensions = ((width & 0xfff) << 12) |
 		     (drm_rect_height(rect) & 0xfff);
 	put_unaligned_be24(position, header->position);
 	put_unaligned_be24(dimensions, header->dimensions);
 	len = sizeof(*header);
 
+	x1 += src->x1;
+	x2 += src->x1;
+
 	fb_map = IOSYS_MAP_INIT_OFFSET(map, rect->y1 * fb->pitches[0]);
 	for (y = rect->y1; y < rect->y2; y++) {
-		for (x = rect->x1; x < rect->x2;) {
+		for (x = x1; x < x2;) {
 			unsigned int pixels =
-				min_t(unsigned int, rect->x2 - x,
+				min_t(unsigned int, x2 - x,
 				      (MS91XX_URB_BUF_SIZE - len) / 2);
 
 			ms91xx_xrgb_to_yuv422_line(

@@ -7,7 +7,6 @@
 #include <linux/device.h>
 #include <linux/err.h>
 #include <linux/errno.h>
-#include <linux/gfp.h>
 #include <linux/fs.h>
 #include <linux/limits.h>
 #include <linux/minmax.h>
@@ -26,7 +25,6 @@
 #include <drm/drm_drv.h>
 #include <drm/drm_fbdev_shmem.h>
 #include <drm/drm_file.h>
-#include <drm/drm_format_helper.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_framebuffer.h>
 #include <drm/drm_gem.h>
@@ -165,8 +163,6 @@ static int ms91xx_plane_atomic_check(struct drm_plane *plane,
 	struct drm_plane_state *old_plane_state;
 	struct drm_plane_state *new_plane_state;
 	struct drm_crtc_state *crtc_state = NULL;
-	struct drm_shadow_plane_state *shadow_plane_state;
-	int ret;
 
 	old_plane_state = drm_atomic_get_old_plane_state(state, plane);
 	new_plane_state = drm_atomic_get_new_plane_state(state, plane);
@@ -182,19 +178,9 @@ static int ms91xx_plane_atomic_check(struct drm_plane *plane,
 		old_plane_state->fb != new_plane_state->fb ||
 		(crtc_state && drm_atomic_crtc_needs_modeset(crtc_state));
 
-	ret = drm_atomic_helper_check_plane_state(new_plane_state, crtc_state,
-						 DRM_PLANE_NO_SCALING,
-						 DRM_PLANE_NO_SCALING, false, false);
-	if (ret || !new_plane_state->visible)
-		return ret;
-
-	shadow_plane_state = to_drm_shadow_plane_state(new_plane_state);
-	if (!drm_format_conv_state_reserve(&shadow_plane_state->fmtcnv_state,
-					  new_plane_state->fb->width * sizeof(u32),
-					  GFP_KERNEL))
-		return -ENOMEM;
-
-	return 0;
+	return drm_atomic_helper_check_plane_state(new_plane_state, crtc_state,
+						   DRM_PLANE_NO_SCALING,
+						   DRM_PLANE_NO_SCALING, false, false);
 }
 
 static void ms91xx_clear_rect(struct drm_rect *rect)
@@ -222,7 +208,7 @@ static void ms91xx_plane_atomic_update(struct drm_plane *plane,
 	struct drm_crtc_state *new_crtc_state;
 	struct drm_shadow_plane_state *shadow_plane_state;
 	struct ms91xx_device *ms91xx = to_ms91xx(plane->dev);
-	struct drm_rect current_rect, rect;
+	struct drm_rect current_rect, rect, src;
 
 	old_plane_state = drm_atomic_get_old_plane_state(state, plane);
 	new_plane_state = drm_atomic_get_new_plane_state(state, plane);
@@ -237,20 +223,25 @@ static void ms91xx_plane_atomic_update(struct drm_plane *plane,
 	if (drm_atomic_crtc_needs_modeset(new_crtc_state))
 		ms91xx_clear_rect(&ms91xx->update_rect);
 
+	/* The device accepts only one rectangle per vblank. */
 	if (drm_atomic_helper_damage_merged(old_plane_state, new_plane_state,
 					    &current_rect)) {
+		drm_rect_fp_to_int(&src, &new_plane_state->src);
+		if (!drm_rect_intersect(&current_rect, &src))
+			return;
+
 		/*
 		 * The device double buffers, so we need to send the update
 		 * rects of the last two frames.
 		 */
 		ms91xx_merge_rects(&rect, &current_rect, &ms91xx->update_rect);
+		drm_rect_intersect(&rect, &src);
 		if (ms91xx_fb_send_rect(new_plane_state->fb,
-					&shadow_plane_state->data[0],
-					&shadow_plane_state->fmtcnv_state,
-					&rect)) {
+				       &shadow_plane_state->data[0],
+				       &shadow_plane_state->fmtcnv_state,
+				       &rect, &src)) {
 			/* In case of error, merge the rects to update later */
-			ms91xx_merge_rects(&ms91xx->update_rect,
-					   &ms91xx->update_rect, &rect);
+			ms91xx->update_rect = rect;
 		} else {
 			ms91xx->update_rect = current_rect;
 		}
