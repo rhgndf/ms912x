@@ -15,6 +15,7 @@
 #include <linux/pm.h>
 #include <linux/types.h>
 #include <linux/usb.h>
+#include <linux/workqueue.h>
 
 #include <drm/clients/drm_client_setup.h>
 #include <drm/drm_atomic.h>
@@ -25,6 +26,7 @@
 #include <drm/drm_drv.h>
 #include <drm/drm_fbdev_shmem.h>
 #include <drm/drm_file.h>
+#include <drm/drm_format_helper.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_framebuffer.h>
 #include <drm/drm_gem.h>
@@ -228,6 +230,63 @@ static void ms91xx_merge_rects(struct drm_rect *dest, struct drm_rect *r1,
 	dest->y2 = max(r1->y2, r2->y2);
 }
 
+static void ms91xx_keepalive_set_fb(struct ms91xx_device *ms91xx,
+				    struct drm_framebuffer *fb)
+{
+	lockdep_assert_held(&ms91xx->fb_lock);
+
+	if (ms91xx->keepalive_fb == fb)
+		return;
+
+	if (fb)
+		drm_framebuffer_get(fb);
+	if (ms91xx->keepalive_fb)
+		drm_framebuffer_put(ms91xx->keepalive_fb);
+	ms91xx->keepalive_fb = fb;
+}
+
+static void ms91xx_keepalive_stop(struct ms91xx_device *ms91xx)
+{
+	cancel_delayed_work_sync(&ms91xx->keepalive_work);
+
+	mutex_lock(&ms91xx->fb_lock);
+	ms91xx_keepalive_set_fb(ms91xx, NULL);
+	drm_format_conv_state_release(&ms91xx->keepalive_fmtcnv);
+	mutex_unlock(&ms91xx->fb_lock);
+}
+
+static void ms91xx_keepalive_work(struct work_struct *work)
+{
+	struct ms91xx_device *ms91xx =
+		container_of(to_delayed_work(work), struct ms91xx_device,
+			     keepalive_work);
+	struct iosys_map map[DRM_FORMAT_MAX_PLANES];
+	struct iosys_map data[DRM_FORMAT_MAX_PLANES];
+	struct drm_framebuffer *fb;
+
+	mutex_lock(&ms91xx->fb_lock);
+
+	fb = ms91xx->keepalive_fb;
+	if (!fb || !drm_rect_visible(&ms91xx->update_rect))
+		goto unlock;
+
+	/*
+	 * Repeating the last update also brings both device buffers up to
+	 * date, so update_rect stays valid for the next real update.
+	 */
+	if (!drm_gem_fb_vmap(fb, map, data)) {
+		ms91xx_fb_send_rect(fb, &data[0], &ms91xx->keepalive_fmtcnv,
+				    &ms91xx->update_rect,
+				    &ms91xx->keepalive_src);
+		drm_gem_fb_vunmap(fb, map);
+	}
+
+	queue_delayed_work(system_dfl_wq, &ms91xx->keepalive_work,
+			   msecs_to_jiffies(MS91XX_KEEPALIVE_MS));
+unlock:
+	mutex_unlock(&ms91xx->fb_lock);
+}
+
 static void ms91xx_plane_atomic_update(struct drm_plane *plane,
 				       struct drm_atomic_commit *state)
 {
@@ -241,11 +300,17 @@ static void ms91xx_plane_atomic_update(struct drm_plane *plane,
 	old_plane_state = drm_atomic_get_old_plane_state(state, plane);
 	new_plane_state = drm_atomic_get_new_plane_state(state, plane);
 
-	if (!new_plane_state->fb)
+	if (!new_plane_state->fb) {
+		mutex_lock(&ms91xx->fb_lock);
+		ms91xx_keepalive_set_fb(ms91xx, NULL);
+		mutex_unlock(&ms91xx->fb_lock);
 		return;
+	}
 	new_crtc_state = drm_atomic_get_new_crtc_state(state,
 						       new_plane_state->crtc);
 	shadow_plane_state = to_drm_shadow_plane_state(new_plane_state);
+
+	guard(mutex)(&ms91xx->fb_lock);
 
 	/* Damage from the previous mode may not fit the new framebuffer. */
 	if (drm_atomic_crtc_needs_modeset(new_crtc_state))
@@ -273,6 +338,15 @@ static void ms91xx_plane_atomic_update(struct drm_plane *plane,
 		} else {
 			ms91xx->update_rect = current_rect;
 		}
+
+		/* Adapters with other ports are not known to need this. */
+		if (ms91xx->port_type == MS91XX_VIDEO_PORT_DIGITAL) {
+			ms91xx_keepalive_set_fb(ms91xx, new_plane_state->fb);
+			ms91xx->keepalive_src = src;
+			mod_delayed_work(system_dfl_wq,
+					 &ms91xx->keepalive_work,
+					 msecs_to_jiffies(MS91XX_KEEPALIVE_MS));
+		}
 	}
 }
 
@@ -299,6 +373,7 @@ static void ms91xx_crtc_atomic_enable(struct drm_crtc *crtc,
 	const struct ms91xx_mode *ms_mode;
 	int ret;
 
+	ms91xx_keepalive_stop(ms91xx);
 	ms91xx_stop_io(ms91xx);
 
 	ret = ms91xx_power_on(ms91xx);
@@ -325,6 +400,7 @@ static void ms91xx_crtc_atomic_disable(struct drm_crtc *crtc,
 	struct ms91xx_device *ms91xx = to_ms91xx(dev);
 	int ret;
 
+	ms91xx_keepalive_stop(ms91xx);
 	ms91xx_stop_io(ms91xx);
 	ret = ms91xx_power_off(ms91xx);
 	if (ret && ret != -ENODEV)
@@ -387,6 +463,12 @@ static int ms91xx_usb_probe(struct usb_interface *interface,
 	ret = devm_mutex_init(&interface->dev, &ms91xx->ctrl_lock);
 	if (ret)
 		return ret;
+
+	ret = devm_mutex_init(&interface->dev, &ms91xx->fb_lock);
+	if (ret)
+		return ret;
+	INIT_DELAYED_WORK(&ms91xx->keepalive_work, ms91xx_keepalive_work);
+	drm_format_conv_state_init(&ms91xx->keepalive_fmtcnv);
 
 	if (!usb_check_bulk_endpoints(interface, ms91xx_bulk_out_endpoints))
 		return -ENXIO;
