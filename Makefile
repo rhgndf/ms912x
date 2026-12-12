@@ -9,6 +9,12 @@ obj-m := ms91xx.o
 KVER ?= $(shell uname -r)
 KSRC ?= /lib/modules/$(KVER)/build
 
+# A kernel built with clang needs its modules built with the LLVM toolchain.
+ifneq ($(shell grep -s '^CONFIG_CC_IS_CLANG=y' $(KSRC)/.config),)
+LLVM ?= 1
+export LLVM
+endif
+
 all:	modules
 
 modules:
