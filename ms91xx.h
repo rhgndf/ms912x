@@ -16,11 +16,13 @@
 #include <linux/sizes.h>
 #include <linux/types.h>
 #include <linux/usb.h>
+#include <linux/workqueue.h>
 
 #include <drm/drm_connector.h>
 #include <drm/drm_crtc.h>
 #include <drm/drm_device.h>
 #include <drm/drm_encoder.h>
+#include <drm/drm_format_helper.h>
 #include <drm/drm_modes.h>
 #include <drm/drm_plane.h>
 #include <drm/drm_rect.h>
@@ -38,6 +40,12 @@ struct iosys_map;
 #define MS91XX_BULK_OUT_ENDPOINT	4
 #define MS91XX_NUM_URBS		8
 #define MS91XX_URB_BUF_SIZE	SZ_128K
+
+/*
+ * Some panels blank about a second after the last frame update, so the
+ * last update is repeated while the framebuffer is idle.
+ */
+#define MS91XX_KEEPALIVE_MS	200
 
 #define MS91XX_REQ_TYPE_WRITE_6_BYTES	0xa6
 #define MS91XX_REQ_TYPE_READ_BYTE	0xb5
@@ -126,7 +134,13 @@ struct ms91xx_device {
 	struct ms91xx_custom_mode custom_modes[2];
 	unsigned int num_custom_modes;
 
+	/* Serializes frame transfers and protects the fields below */
+	struct mutex fb_lock;
 	struct drm_rect update_rect;
+	struct drm_framebuffer *keepalive_fb;
+	struct drm_rect keepalive_src;
+	struct drm_format_conv_state keepalive_fmtcnv;
+	struct delayed_work keepalive_work;
 
 	unsigned int next_transfer;
 	struct ms91xx_transfer transfers[MS91XX_NUM_URBS];
