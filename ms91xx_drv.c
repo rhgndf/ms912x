@@ -121,6 +121,30 @@ static const struct ms91xx_mode ms91xx_mode_list[] = {
 	MS91XX_MODE(1920, 1080, 60, 0x81), /* 60.00 Hz */
 };
 
+/*
+ * Modes of panels wired straight to the chip's digital port. The numbers come
+ * from the config.ini of the vendor Windows driver and are not known to exist
+ * on adapters with other ports.
+ */
+static const struct ms91xx_mode ms91xx_panel_mode_list[] = {
+	MS91XX_MODE(1024,  600, 60, 0x96), /* 60.00 Hz */
+};
+
+static const struct ms91xx_mode *
+ms91xx_find_mode(const struct ms91xx_mode *list, unsigned int count,
+		 int width, int height, int hz)
+{
+	unsigned int i;
+
+	for (i = 0; i < count; i++) {
+		if (list[i].width == width && list[i].height == height &&
+		    list[i].hz == hz)
+			return &list[i];
+	}
+
+	return NULL;
+}
+
 static const struct ms91xx_mode *
 ms91xx_get_mode(struct ms91xx_device *ms91xx,
 		const struct drm_display_mode *mode)
@@ -147,14 +171,18 @@ ms91xx_get_mode(struct ms91xx_device *ms91xx,
 	if (mode->flags & DRM_MODE_FLAG_INTERLACE)
 		return NULL;
 
-	for (i = 0; i < ARRAY_SIZE(ms91xx_mode_list); i++) {
-		if (ms91xx_mode_list[i].width == width &&
-		    ms91xx_mode_list[i].height == height &&
-		    ms91xx_mode_list[i].hz == hz) {
-			return &ms91xx_mode_list[i];
-		}
+	if (ms91xx->port_type == MS91XX_VIDEO_PORT_DIGITAL) {
+		const struct ms91xx_mode *panel_mode =
+			ms91xx_find_mode(ms91xx_panel_mode_list,
+					 ARRAY_SIZE(ms91xx_panel_mode_list),
+					 width, height, hz);
+
+		if (panel_mode)
+			return panel_mode;
 	}
-	return NULL;
+
+	return ms91xx_find_mode(ms91xx_mode_list, ARRAY_SIZE(ms91xx_mode_list),
+				width, height, hz);
 }
 
 static int ms91xx_plane_atomic_check(struct drm_plane *plane,
